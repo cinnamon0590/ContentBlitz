@@ -19,6 +19,7 @@ from src.agents import (
     add_warning,
     brand_of,
     format_sources,
+    llm_fallback_notes,
     request_of,
     scrub_body,
     topic_of,
@@ -78,10 +79,10 @@ def make_content_strategist(deps: AgentDeps):
         registry.mark_used(cited, "report")
         provenance = Provenance(
             sources=[registry.get(s.id) or s for s in sources],
-            generated_by=deps.llm.describe("smart"),
+            generated_by=deps.llm.served_by("smart"),
             grounding=research.provenance.grounding,
             revision_count=state.get("revision_count", 0),
-            notes=notes,
+            notes=[*notes, *llm_fallback_notes(deps)],
         )
         report = StrategyReport(title=title, markdown=f"{markdown.rstrip()}\n\n{provenance.to_markdown()}",
                                 template=template, provenance=provenance)
@@ -91,7 +92,7 @@ def make_content_strategist(deps: AgentDeps):
             "quality_target": "report",
             "revision_feedback": "",
             "outputs_this_turn": add_output(state, "report"),
-            "warnings": add_warning(state, *warnings),
+            "warnings": add_warning(state, *warnings, *llm_fallback_notes(deps)),
         }
 
     return content_strategist

@@ -6,7 +6,11 @@ directly. That gives us:
 * **Provider switching** — ``LLM_PROVIDER=openai|anthropic|gemini`` (no code changes).
 * **Model tiers** — ``smart`` for writing and synthesis, ``fast`` (cheaper) for routing,
   scoring and prompt enhancement. This is the main cost-control lever.
-* **Fallbacks** — if the primary model errors, the configured fallback models are tried.
+* **Fallbacks** — if the primary model errors, the provider's fallback models are tried,
+  then the same tier on the next provider in ``llm.provider_chain`` (OpenAI → Claude →
+  Gemini by default), the way the image chain falls through to another provider.
+  Providers without an API key are skipped. :meth:`LLMService.served_by` reports which
+  model actually answered, so provenance stays truthful after a fallback.
 * **Testability** — tests inject fake chat models via ``chat_models=``.
 """
 
@@ -14,13 +18,15 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from src.core.config import AppConfig
 from src.utils.observability import CostTracker, get_logger
@@ -63,7 +69,7 @@ def create_chat_model(provider: str, model: str, temperature: float | None, conf
         except ImportError as exc:  # pragma: no cover - optional dependency
             raise ProviderUnavailableError("pip install langchain-anthropic") from exc
         return ChatAnthropic(model=model, **sampling, timeout=timeout, max_retries=retries,
-                             max_tokens=config.provider_settings().get("max_tokens", 16000),
+                             max_tokens=config.provider_settings("anthropic").get("max_tokens", 16000),
                              api_key=secrets.anthropic_api_key)
     if provider == "gemini":
         if not secrets.google_api_key:
@@ -105,21 +111,38 @@ def message_text(message: BaseMessage) -> str:
     return "".join(parts)
 
 
+@dataclass
+class Candidate:
+    """One model in a tier's fallback chain."""
+
+    label: str  # "provider:model", as recorded in provenance
+    model: BaseChatModel
+    method: str = "function_calling"  # native structured-output method for this provider
+
+
+def _is_bad_request(exc: Exception) -> bool:
+    """A 400 means the provider is up but rejected this request shape (e.g. a schema feature)."""
+    return getattr(exc, "status_code", None) == 400
+
+
 class LLMService:
-    """Tiered, fallback-aware access to chat models."""
+    """Tiered, fallback-aware access to chat models, across providers."""
 
     def __init__(
         self,
         config: AppConfig,
         tracker: CostTracker | None = None,
         chat_models: dict[str, BaseChatModel] | None = None,
-        fallback_models: dict[str, list[BaseChatModel]] | None = None,
+        fallback_models: dict[str, list[BaseChatModel | tuple[str, BaseChatModel]]] | None = None,
     ):
         self.config = config
         self.tracker = tracker
         self._models: dict[str, BaseChatModel] = dict(chat_models or {})
-        self._fallbacks: dict[str, list[BaseChatModel]] = dict(fallback_models or {})
+        self._injected_fallbacks = dict(fallback_models or {})
+        self._chains: dict[str, list[Candidate]] = {}
         self._injected = chat_models is not None
+        self._lock = threading.Lock()
+        self._local = threading.local()  # which model answered last, per thread (parallel campaign branches)
 
     # ---- model construction -------------------------------------------------------
     @property
@@ -132,6 +155,7 @@ class LLMService:
         return self.config.model_for(tier)
 
     def describe(self, tier: str = "smart") -> str:
+        """The configured primary model for ``tier``, e.g. ``openai:gpt-4o``."""
         return f"{self.provider}:{self.model_name(tier)}"
 
     def model(self, tier: str = "smart") -> BaseChatModel:
@@ -146,82 +170,136 @@ class LLMService:
                 )
         return self._models[tier]
 
-    def fallbacks(self, tier: str = "smart") -> list[BaseChatModel]:
-        if tier not in self._fallbacks:
+    def _build(self, provider: str, name: str, tier: str) -> Candidate | None:
+        try:
+            model = create_chat_model(provider, name, self.config.temperature_for(tier, provider), self.config)
+        except ProviderUnavailableError as exc:
+            log.info("skipping %s:%s in the fallback chain: %s", provider, name, exc)
+            return None
+        return Candidate(f"{provider}:{name}", model, self.config.structured_output_method(provider))
+
+    def chain(self, tier: str = "smart") -> list[Candidate]:
+        """Every model to try for ``tier``, in order (built once, lazily).
+
+        1. the active provider's tier model, 2. that provider's fallback models,
+        3. the same tier on each other provider in ``llm.provider_chain`` (with that
+        provider's own sampling and structured-output settings).
+        """
+        with self._lock:
+            if tier in self._chains:
+                return self._chains[tier]
             if self._injected:
-                self._fallbacks[tier] = []
+                chain = [Candidate(self.describe(tier), self.model(tier))]
+                for index, item in enumerate(self._injected_fallbacks.get(tier, []), 1):
+                    label, model = item if isinstance(item, tuple) else (f"fake:fallback-{index}", item)
+                    chain.append(Candidate(label, model))
             else:
-                built = []
+                chain = [Candidate(self.describe(tier), self.model(tier), self.config.structured_output_method())]
                 for name in self.config.model_fallbacks():
-                    try:
-                        built.append(create_chat_model(self.config.llm_provider, name,
-                                                       self.config.temperature_for(tier), self.config))
-                    except ProviderUnavailableError as exc:  # pragma: no cover - defensive
-                        log.warning("fallback model %s unavailable: %s", name, exc)
-                self._fallbacks[tier] = built
-        return self._fallbacks[tier]
+                    chain.append(self._build(self.config.llm_provider, name, tier))
+                for other in self.config.provider_chain()[1:]:
+                    chain.append(self._build(other, self.config.model_for(tier, other), tier))
+                chain = [c for c in chain if c is not None]
+            self._chains[tier] = chain
+            return chain
+
+    def fallbacks(self, tier: str = "smart") -> list[BaseChatModel]:
+        """Models tried after the primary, in order (same provider first, then other providers)."""
+        return [c.model for c in self.chain(tier)[1:]]
 
     def _callbacks(self) -> list:
         return [self.tracker] if self.tracker else []
 
+    # ---- which model answered -----------------------------------------------------
+    def _record(self, tier: str, candidate: Candidate, index: int) -> None:
+        served = getattr(self._local, "served", None)
+        if served is None:
+            served = self._local.served = {}
+        served[tier] = candidate.label
+        if index:
+            log.warning("LLM fallback: %s answered for the %s tier (primary %s failed)",
+                        candidate.label, tier, self.describe(tier))
+
+    def served_by(self, tier: str = "smart") -> str:
+        """The model that answered the last ``tier`` call on this thread (the primary if none yet)."""
+        return (getattr(self._local, "served", None) or {}).get(tier, self.describe(tier))
+
+    def fallback_note(self, tier: str = "smart") -> str:
+        """A provenance note when the last ``tier`` call was answered by a fallback model, else ``""``."""
+        served = self.served_by(tier)
+        if served == self.describe(tier):
+            return ""
+        return f"LLM fallback: {self.describe(tier)} failed, so {served} wrote this."
+
     # ---- invocation ---------------------------------------------------------------
     def invoke(self, messages: Sequence[BaseMessage], tier: str = "smart") -> AIMessage:
-        """Invoke the tier's model, falling back to the configured fallback models on error."""
-        candidates = [self.model(tier), *self.fallbacks(tier)]
+        """Invoke the tier's model, falling through the chain (same provider, then other providers)."""
         last_error: Exception | None = None
-        for index, model in enumerate(candidates):
+        for index, candidate in enumerate(self.chain(tier)):
             try:
-                result = model.invoke(list(messages), config={"callbacks": self._callbacks()})
-                if index:
-                    log.warning("LLM fallback #%d succeeded", index)
-                return result
+                result = candidate.model.invoke(list(messages), config={"callbacks": self._callbacks()})
             except Exception as exc:  # noqa: BLE001 - any provider error triggers fallback
                 last_error = exc
-                log.warning("LLM call failed on candidate %d: %s", index, exc)
+                log.warning("LLM call failed on %s: %s", candidate.label, exc)
+                continue
+            self._record(tier, candidate, index)
+            return result
         raise RuntimeError(f"All LLM candidates failed: {last_error}") from last_error
 
     def text(self, system: str, user: str, tier: str = "smart") -> str:
         return message_text(self.invoke([SystemMessage(system), HumanMessage(user)], tier))
 
     def structured(self, schema: type[T], system: str, user: str, tier: str = "fast") -> T | None:
-        """Return a validated ``schema`` instance, or ``None`` if every strategy fails.
+        """Return a validated ``schema`` instance, or ``None`` if every model and strategy fails.
 
-        Strategy 1: native structured output — function calling, or ``json_schema``
-        when the provider config asks for it (forced tool calls are a 400 on some models).
-        Strategy 2: ask for JSON in plain text and parse it (works with any model,
-        including the fakes used in tests).
+        For each model in the chain:
+
+        * Strategy 1: native structured output, using that provider's method (function
+          calling, or ``json_schema`` where forced tool calls are a 400).
+        * Strategy 2: if the model answered but the output didn't parse (or the request
+          shape was rejected), ask the same model for JSON in plain text and parse it.
+
+        A provider error (outage, auth, timeout) skips straight to the next model, so a
+        dead provider isn't called twice.
         """
         messages = [SystemMessage(system), HumanMessage(user)]
-        try:
-            method = "function_calling" if self._injected else self.config.structured_output_method()
-            runnable = self.model(tier).with_structured_output(schema, method=method)
-            result = runnable.invoke(messages, config={"callbacks": self._callbacks()})
-            if isinstance(result, schema):
-                return result
-            if isinstance(result, dict):
-                return schema.model_validate(result)
-        except NotImplementedError:
-            pass
-        except Exception as exc:  # noqa: BLE001
-            log.info("native structured output failed (%s); trying JSON mode", exc)
-
-        json_hint = (
-            "\n\nRespond ONLY with a JSON object matching this JSON schema (no prose):\n"
-            + json.dumps(schema.model_json_schema())
-        )
-        try:
-            raw = message_text(self.invoke([SystemMessage(system + json_hint), HumanMessage(user)], tier))
-            return schema.model_validate(_extract_json(raw))
-        except (ValueError, ValidationError, RuntimeError) as exc:
-            log.warning("structured output failed for %s: %s", schema.__name__, exc)
-            return None
+        json_messages = [SystemMessage(system + "\n\nRespond ONLY with a JSON object matching this JSON schema "
+                                       "(no prose):\n" + json.dumps(schema.model_json_schema())),
+                         HumanMessage(user)]
+        callbacks = {"callbacks": self._callbacks()}
+        for index, candidate in enumerate(self.chain(tier)):
+            try:
+                runnable = candidate.model.with_structured_output(schema, method=candidate.method)
+                result = runnable.invoke(messages, config=callbacks)
+                parsed = result if isinstance(result, schema) else schema.model_validate(result)
+                self._record(tier, candidate, index)
+                return parsed
+            except (NotImplementedError, ValueError, TypeError, KeyError) as exc:
+                # ValueError covers pydantic ValidationError and LangChain's OutputParserException.
+                log.info("native structured output from %s didn't parse (%s); trying JSON mode",
+                         candidate.label, exc)
+            except Exception as exc:  # noqa: BLE001
+                if not _is_bad_request(exc):
+                    log.warning("structured call failed on %s: %s", candidate.label, exc)
+                    continue
+                log.info("%s rejected native structured output (%s); trying JSON mode", candidate.label, exc)
+            try:
+                raw = message_text(candidate.model.invoke(json_messages, config=callbacks))
+                parsed = schema.model_validate(_extract_json(raw))
+            except Exception as exc:  # noqa: BLE001
+                log.warning("JSON-mode structured output failed on %s for %s: %s",
+                            candidate.label, schema.__name__, exc)
+                continue
+            self._record(tier, candidate, index)
+            return parsed
+        log.warning("structured output failed for %s on every model", schema.__name__)
+        return None
 
     def bind_tools(self, tools: Sequence[Any], tier: str = "smart") -> Runnable:
-        """Model with tools bound (plus bound fallbacks) for agent ↔ ToolNode loops."""
-        primary = self.model(tier).bind_tools(list(tools))
-        fallbacks = [m.bind_tools(list(tools)) for m in self.fallbacks(tier)]
-        bound = primary.with_fallbacks(fallbacks) if fallbacks else primary
-        return bound.with_config({"callbacks": self._callbacks()})
+        """Model with tools bound, plus bound fallbacks across providers, for agent ↔ ToolNode loops."""
+        bound = [c.model.bind_tools(list(tools)) for c in self.chain(tier)]
+        runnable = bound[0].with_fallbacks(bound[1:]) if len(bound) > 1 else bound[0]
+        return runnable.with_config({"callbacks": self._callbacks()})
 
 
 class ModerationClient:

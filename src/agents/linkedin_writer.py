@@ -31,6 +31,7 @@ from src.agents import (
     brand_of,
     clear_scratch,
     format_sources,
+    llm_fallback_notes,
     refine_feedback,
     request_of,
     tool_loop_step,
@@ -210,10 +211,10 @@ def compose_linkedin(deps: AgentDeps, state: ContentState, trend_payloads: list[
     registry.mark_used([s.id for s in post_sources], "linkedin")
     provenance = Provenance(
         sources=post_sources,
-        generated_by=deps.llm.describe("smart"),
+        generated_by=deps.llm.served_by("smart"),
         grounding=research.provenance.grounding if sources else "model_knowledge_only",
         revision_count=state.get("revision_count", 0),
-        notes=notes,
+        notes=[*notes, *llm_fallback_notes(deps)],
     )
     post = LinkedInPost(text=text, hook=hook, hook_options=options, hashtags=tags,
                         first_comment=build_first_comment(post_sources),
@@ -225,7 +226,7 @@ def compose_linkedin(deps: AgentDeps, state: ContentState, trend_payloads: list[
         "quality_target": "linkedin",
         "revision_feedback": "",
         "outputs_this_turn": add_output(state, "linkedin"),
-        "warnings": add_warning(state, *warnings),
+        "warnings": add_warning(state, *warnings, *llm_fallback_notes(deps)),
     }
 
 

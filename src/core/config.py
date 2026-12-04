@@ -112,26 +112,37 @@ class AppConfig(BaseModel):
     def llm_provider(self) -> str:
         return self.llm.get("provider", "openai")
 
-    def model_for(self, tier: str) -> str:
-        """Model name for a tier ('smart' or 'fast') under the active provider."""
-        return self.llm["models"][self.llm_provider][tier]
+    def model_for(self, tier: str, provider: str | None = None) -> str:
+        """Model name for a tier ('smart' or 'fast') under ``provider`` (default: the active one)."""
+        return self.provider_settings(provider)[tier]
 
-    def model_fallbacks(self) -> list[str]:
-        return list(self.llm["models"][self.llm_provider].get("fallbacks", []))
+    def model_fallbacks(self, provider: str | None = None) -> list[str]:
+        """Same-provider fallback models, tried before moving to another provider."""
+        return list(self.provider_settings(provider).get("fallbacks", []))
 
-    def provider_settings(self) -> dict[str, Any]:
-        """The active provider's block under ``llm.models`` (models plus per-provider options)."""
-        return self.llm["models"][self.llm_provider]
+    def provider_settings(self, provider: str | None = None) -> dict[str, Any]:
+        """A provider's block under ``llm.models`` (models plus per-provider options)."""
+        return self.llm["models"][provider or self.llm_provider]
 
-    def temperature_for(self, tier: str) -> float | None:
+    def provider_chain(self) -> list[str]:
+        """Providers to try for text, in order: the active provider first, then ``llm.provider_chain``.
+
+        This is the text-side equivalent of the image chain. An empty ``provider_chain``
+        keeps every call on the active provider.
+        """
+        chain = [self.llm_provider, *self.llm.get("provider_chain", [])]
+        return [p for p in dict.fromkeys(chain) if p in self.llm.get("models", {})]
+
+    def temperature_for(self, tier: str, provider: str | None = None) -> float | None:
         """Sampling temperature, or ``None`` when the provider's models reject non-default values."""
-        if "temperature" in self.provider_settings() and self.provider_settings()["temperature"] is None:
+        settings = self.provider_settings(provider)
+        if "temperature" in settings and settings["temperature"] is None:
             return None
         return float(self.llm.get("temperature", {}).get(tier, 0.0))
 
-    def structured_output_method(self) -> str:
+    def structured_output_method(self, provider: str | None = None) -> str:
         """``function_calling`` (default) or ``json_schema`` (native structured outputs)."""
-        return self.provider_settings().get("structured_output", "function_calling")
+        return self.provider_settings(provider).get("structured_output", "function_calling")
 
     def resolve_path(self, relative: str) -> Path:
         path = Path(relative)

@@ -30,6 +30,7 @@ from src.agents import (
     add_warning,
     clear_scratch,
     format_sources,
+    llm_fallback_notes,
     tool_loop_step,
     tool_results,
     topic_of,
@@ -256,9 +257,10 @@ def synthesize(deps: AgentDeps, state: ContentState, payloads: list[dict], queri
 
     provenance = Provenance(
         sources=[registry.get(s.id) for s in used],
-        generated_by=deps.llm.describe("smart"),
+        generated_by=deps.llm.served_by("smart"),
         grounding=grounding,
-        notes=[f"Research providers used: {', '.join(sorted({s.provider for s in used})) or 'none'}"],
+        notes=[f"Research providers used: {', '.join(sorted({s.provider for s in used})) or 'none'}",
+               *llm_fallback_notes(deps)],
     )
     report = ResearchReport(
         topic=topic, queries=queries, summary=_strip_invalid_ids(synthesis.summary, valid_ids),
@@ -271,7 +273,7 @@ def synthesize(deps: AgentDeps, state: ContentState, payloads: list[dict], queri
         "sources": registry.dump(),
         "agent_scratch": clear_scratch(),
         "outputs_this_turn": add_output(state, "research"),
-        "warnings": add_warning(state, *warnings),
+        "warnings": add_warning(state, *warnings, *llm_fallback_notes(deps)),
     }
 
 

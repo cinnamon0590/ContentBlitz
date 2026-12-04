@@ -123,6 +123,12 @@ def add_output(state: ContentState, name: str) -> list[str]:
     return list(dict.fromkeys([*state.get("outputs_this_turn", []), name]))
 
 
+def llm_fallback_notes(deps: AgentDeps, tier: str = "smart") -> list[str]:
+    """Provenance note(s) when the last ``tier`` call was answered by a fallback model."""
+    note = deps.llm.fallback_note(tier)
+    return [note] if note else []
+
+
 def add_warning(state: ContentState, *warnings: str) -> list[str]:
     return [*state.get("warnings", []), *[w for w in warnings if w]]
 

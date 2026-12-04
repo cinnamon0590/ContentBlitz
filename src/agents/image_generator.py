@@ -89,7 +89,7 @@ def make_image_generator(deps: AgentDeps):
         path.write_bytes(result.png_bytes)
 
         provenance = Provenance(
-            generated_by=deps.llm.describe("fast") + " (prompt enhancement)",
+            generated_by=deps.llm.served_by("fast") + " (prompt enhancement)",
             image_model=result.provider,
             grounding="model_knowledge_only",
             notes=[f"Created for topic: {topic}", *[f"Fallback attempt failed — {a}" for a in result.attempts]],

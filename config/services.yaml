@@ -1,6 +1,10 @@
 # Provider catalogue, fallback chains, and pricing (shared by all environments).
 llm:
   provider: openai               # overridden by LLM_PROVIDER env var
+  # Cross-provider fallback for text, like the image chain: if every model of the active
+  # provider fails, the same tier is tried on the next provider. The active provider always
+  # goes first; providers without an API key are skipped. Use [] to stay on one provider.
+  provider_chain: [openai, anthropic, gemini]
   models:
     openai:
       smart: gpt-4o              # long-form writing, research synthesis

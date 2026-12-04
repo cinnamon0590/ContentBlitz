@@ -34,6 +34,7 @@ from src.agents import (
     brand_of,
     clear_scratch,
     format_sources,
+    llm_fallback_notes,
     refine_feedback,
     request_of,
     scrub_body,
@@ -192,10 +193,10 @@ def compose_blog(deps: AgentDeps, state: ContentState, keyword_payloads: list[di
     registry.mark_used(cited, "blog")
     provenance = Provenance(
         sources=registry.by_ids(cited) or [registry.get(s.id) or s for s in sources],
-        generated_by=deps.llm.describe("smart"),
+        generated_by=deps.llm.served_by("smart"),
         grounding=research.provenance.grounding if sources else "model_knowledge_only",
         revision_count=state.get("revision_count", 0),
-        notes=notes,
+        notes=[*notes, *llm_fallback_notes(deps)],
     )
     blog = BlogPost(
         title=title,
@@ -216,7 +217,7 @@ def compose_blog(deps: AgentDeps, state: ContentState, keyword_payloads: list[di
         "quality_target": "blog",
         "revision_feedback": "",
         "outputs_this_turn": add_output(state, "blog"),
-        "warnings": add_warning(state, *warnings),
+        "warnings": add_warning(state, *warnings, *llm_fallback_notes(deps)),
     }
 
 

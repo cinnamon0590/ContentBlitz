@@ -291,8 +291,13 @@ class FakeKeywords:
 
 
 def build_fake_deps(config, cache_dir, roles: dict | None = None, search_fail: bool = False,
-                    image_fail: set | None = None, threshold: float = 70, providers: list | None = None):
-    """Offline AgentDeps: scripted LLM, fake search/image providers. Also used by the notebook's offline mode."""
+                    image_fail: set | None = None, threshold: float = 70, providers: list | None = None,
+                    llm_outage: bool = False):
+    """Offline AgentDeps: scripted LLM, fake search/image providers. Also used by the notebook's offline mode.
+
+    ``llm_outage=True`` makes the primary (OpenAI) models fail, so every call falls through
+    to a scripted Claude fallback, as a provider outage would.
+    """
     from src.agents import AgentDeps
     from src.core.prompts import QUALITY_CRITIC
     from src.integrations.image_clients import ImageChain
@@ -303,8 +308,14 @@ def build_fake_deps(config, cache_dir, roles: dict | None = None, search_fail: b
 
     tracker = CostTracker(config.pricing, config.image_pricing, config.search_pricing)
     responder = responder_by_role(roles if roles is not None else default_roles())
-    llm = LLMService(config, tracker=tracker, chat_models={"smart": FakeChatModel(responder=responder),
-                                                            "fast": FakeChatModel(responder=responder)})
+    if llm_outage:
+        llm = LLMService(config, tracker=tracker,
+                         chat_models={"smart": FailingChatModel(), "fast": FailingChatModel()},
+                         fallback_models={"smart": [("anthropic:claude-sonnet-5-5", FakeChatModel(responder=responder))],
+                                          "fast": [("anthropic:claude-haiku-5-5", FakeChatModel(responder=responder))]})
+    else:
+        llm = LLMService(config, tracker=tracker, chat_models={"smart": FakeChatModel(responder=responder),
+                                                                "fast": FakeChatModel(responder=responder)})
     providers = providers or [FakeSearchProvider("serpapi", sample_sources(), fail=search_fail),
                               FakeSearchProvider("tavily", sample_sources("tavily"), fail=search_fail)]
     search = SearchChain(providers, cache=TTLCache(cache_dir), tracker=tracker, keyword_provider=FakeKeywords())
