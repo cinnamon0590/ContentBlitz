@@ -33,7 +33,7 @@ docker compose down
 ```
 
 - `.env` is passed with `env_file` (it's never baked into the image).
-- `outputs/` (images and exports) and `.cache/` (research cache and SQLite memory) are mounted volumes, so they survive container restarts.
+- `outputs/` (images, exports and saved brand profiles) and `.cache/` (research cache and SQLite memory) are mounted volumes, so they survive container restarts.
 - The image uses Python 3.12-slim and installs `fonts-dejavu-core` for Unicode PDF export.
 - A container health check calls Streamlit's `/_stcore/health`.
 

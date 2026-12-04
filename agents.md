@@ -22,7 +22,7 @@ contributors and AI coding agents. For setup, see `README.md` / `README.txt`. Fo
 | Images | gpt-image-2.5-sunburst → gpt-image-2.5-flare → Gemini 2.5 Flash Image → Pillow branded placeholder |
 | Memory | `InMemorySaver` (dev) / `SqliteSaver` (prod) keyed by `thread_id` |
 | UI | Streamlit: Chat · Content Dashboard · Research · Images · Export · Settings |
-| Tests | 261 offline tests (unit / integration / e2e UI + notebook) at ~98% coverage, plus `pytest -m live`; GitHub Actions CI on every push (Python 3.11–3.14 + Docker image build) |
+| Tests | 268 offline tests (unit / integration / e2e UI + notebook) at ~98% coverage, plus `pytest -m live`; GitHub Actions CI on every push (Python 3.11–3.14 + Docker image build) |
 
 ### Repository map
 
@@ -283,7 +283,7 @@ writer, for at most `max_revisions` (2) rewrites, and only while the request is 
 records a warning and moves on. Users can also edit content in the **Content Dashboard** and re-score it.
 
 **Brand voice consistency** works in four ways:
-- One `BrandProfile` (tone, audience, values, banned words, signature phrases, CTA, palette, visual style, location, **writing persona**, **emoji level**, **sentence length**) is injected into every writer prompt.
+- One `BrandProfile` (tone, audience, values, banned words, signature phrases, CTA, palette, visual style, location, **writing persona**, **emoji level**, **sentence length**) is injected into every writer prompt. Settings keeps **several saved brands** (`src/utils/brand_store.py`: a `BrandLibrary` keyed by business name, one active); the active one is the profile every request uses.
 - The same profile is checked by rules (banned words, required phrases, reading ease, exclamation marks, emoji use vs the brand's level, average sentence length within ±50% of the brand's).
 - Campaign lanes share one research brief, one source registry and one funnel stage, and run in parallel.
 - *Learn my brand voice* infers a profile from sample text you paste in: the LLM picks tone, audience and persona; sentence length, emoji level and reading ease are measured in Python.
