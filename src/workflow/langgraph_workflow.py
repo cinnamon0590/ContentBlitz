@@ -370,8 +370,11 @@ def build_graph(deps: AgentDeps, checkpointer=None):
     g.add_edge("linkedin_tools", "linkedin_writer")
     g.add_edge("content_strategist", "quality_gate")
 
-    g.add_conditional_edges("quality_gate", router.route_after_quality, [*writers, "finalize"])
-    g.add_conditional_edges("image_generator", router.route_next_pending, [*writers, "finalize"])
+    # Outside a campaign one format is written per turn, so the gate either revises or finishes;
+    # campaigns never reach these nodes (their formats run inside campaign_branch lanes).
+    g.add_conditional_edges("quality_gate", router.route_after_quality,
+                            ["blog_writer", "linkedin_writer", "content_strategist", "finalize"])
+    g.add_edge("image_generator", "finalize")
     g.add_edge("finalize", END)
     return g.compile(checkpointer=checkpointer)
 
