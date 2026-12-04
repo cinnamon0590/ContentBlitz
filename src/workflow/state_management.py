@@ -255,6 +255,13 @@ def normalize_url(url: str) -> str:
     return url.strip().rstrip("/").lower()
 
 
+def collect_results(left: list[dict] | None, right: list[dict] | None) -> list[dict]:
+    """Reducer for ``ContentState.campaign_results``: parallel campaign lanes append; ``None`` resets."""
+    if right is None:
+        return []
+    return [*(left or []), *right]
+
+
 def merge_sources(left: list[dict] | None, right: list[dict] | None) -> list[dict]:
     """Reducer for ``ContentState.sources``.
 
@@ -330,7 +337,11 @@ class ContentState(TypedDict, total=False):
     route: Intent  # initial routing decision for this turn
     next_after_research: str  # post-research routing decision
     request: dict  # ContentRequest dump
-    pending_formats: list[str]  # campaign queue, e.g. ["blog", "linkedin", "image"]
+    pending_formats: list[str]  # campaign formats, e.g. ["blog", "linkedin", "image"]
+    # Campaigns run one isolated lane per format in parallel; each lane appends one result here
+    # and ``campaign_join`` merges them. ``campaign_format`` names a lane's format inside it.
+    campaign_results: Annotated[list[dict], collect_results]
+    campaign_format: str
     brand: dict  # BrandProfile dump
 
     research: dict  # ResearchReport dump

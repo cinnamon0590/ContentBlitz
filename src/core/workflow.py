@@ -102,8 +102,10 @@ class ContentBlitz:
         """
         self.deps.tracker.reset()
         try:
-            for chunk in self.graph.stream(self._inputs(message, brand), self._run_config(thread_id),
-                                           stream_mode="updates"):
+            # subgraphs=True also yields the steps inside each parallel campaign lane
+            # (blog_writer, linkedin_writer, ...) as they happen, not only when a lane finishes.
+            for _namespace, chunk in self.graph.stream(self._inputs(message, brand), self._run_config(thread_id),
+                                                       stream_mode="updates", subgraphs=True):
                 for node, update in chunk.items():
                     yield node, update or {}
             result = TurnResult.from_state(self.state(thread_id))

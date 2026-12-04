@@ -32,3 +32,19 @@ def test_studio_module_compiles_the_graph_at_import(monkeypatch, config):
     assert "research_agent" in studio.graph.get_graph().nodes
     manifest = json.loads((Path(__file__).resolve().parents[2] / "langgraph.json").read_text())
     assert manifest["graphs"]["contentblitz"] == "./src/workflow/studio.py:graph"
+
+
+def test_graph_has_parallel_campaign_nodes(monkeypatch, config):
+    monkeypatch.setattr("src.core.config.get_config", lambda: config)
+    nodes = set(lw.make_studio_graph().get_graph().nodes)
+    assert {"campaign_dispatch", "campaign_branch", "campaign_join"} <= nodes
+
+
+def test_progress_label_names_the_finished_lane():
+    from src.web_app.components import progress_label
+
+    lane = {"campaign_results": [{"format": "linkedin", "seconds": 12.4}]}
+    assert progress_label("campaign_branch", lane) == "✔️ LinkedIn post ready (12s)"
+    assert progress_label("campaign_branch", {}) == "✔️ A campaign format is ready"
+    assert progress_label("blog_writer", {}) == "📝 Writing the SEO blog post"
+    assert progress_label("mystery", {}) == "mystery"

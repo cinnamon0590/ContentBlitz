@@ -24,8 +24,20 @@ NODE_LABELS = {
     "content_strategist": "📊 Formatting the research report",
     "quality_gate": "✅ Scoring quality",
     "general": "💬 Replying",
+    "campaign_dispatch": "🚀 Starting every campaign format at once",
+    "campaign_branch": "✔️ A campaign format is ready",
+    "campaign_join": "🧩 Putting the campaign together",
     "finalize": "📦 Final safety checks",
 }
+FORMAT_NAMES = {"blog": "Blog post", "linkedin": "LinkedIn post", "image": "Image", "report": "Report"}
+
+
+def progress_label(node: str, update: dict) -> str:
+    """The status line for one streamed step; a finished campaign lane says which format and how long it took."""
+    if node == "campaign_branch":
+        for lane in (update or {}).get("campaign_results") or []:
+            return f"✔️ {FORMAT_NAMES.get(lane['format'], lane['format'])} ready ({lane['seconds']:.0f}s)"
+    return NODE_LABELS.get(node, node)
 
 
 def get_app():

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from src.web_app.components import NODE_LABELS, brand, get_app, thread_id
+from src.web_app.components import brand, get_app, progress_label, thread_id
 
 EXAMPLES = [
     "Research the latest trends in sustainable packaging for small e-commerce brands",
@@ -26,7 +26,7 @@ def run_turn(message: str) -> None:
             if node == "__result__":
                 result = update["result"]
                 continue
-            st.write(NODE_LABELS.get(node, node))
+            st.write(progress_label(node, update))
         status.update(label="Done" if result and not result.error else "Finished with issues",
                       state="complete" if result and not result.error else "error", expanded=False)
     st.session_state.last_result = result
