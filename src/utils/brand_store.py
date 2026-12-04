@@ -62,6 +62,19 @@ class BrandLibrary(BaseModel):
         self.active = key
         return key
 
+    def unique_name(self, base: str = "New brand") -> str:
+        name, n = base, 2
+        while name in self.brands:
+            name, n = f"{base} {n}", n + 1
+        return name
+
+    def add_blank(self) -> str:
+        """Add a brand with the default settings (named "New brand", "New brand 2", ...) and make it active."""
+        key = self.unique_name()
+        self.brands[key] = BrandProfile(name=key)
+        self.active = key
+        return key
+
     def delete(self, name: str) -> None:
         if name not in self.brands:
             raise KeyError(name)

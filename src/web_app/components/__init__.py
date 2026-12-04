@@ -110,6 +110,14 @@ def select_brand(name: str) -> bool:
     return _keep(library)
 
 
+def new_blank_brand() -> str:
+    """Add a brand with the default settings and make it active; returns its placeholder name."""
+    library = brand_library()
+    name = library.add_blank()
+    _keep(library)
+    return name
+
+
 def delete_brand(name: str) -> bool:
     library = brand_library()
     library.delete(name)

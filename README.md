@@ -49,7 +49,7 @@ API goes down.
 | **Guardrails** | Prompt-injection and policy screens, PII redaction, moderation, citation integrity, tool and revision caps, per-request budget |
 | **UI** | Streamlit with tabs: Chat · Content Dashboard (edit/score/refine) · Research panel · Image gallery · Export · Settings. **Accessible and mobile-ready**: 0 axe-core violations (WCAG 2.2 AA) on every tab at desktop and 390 px phone width, real image alt text, AA-contrast theme (`.streamlit/config.toml`), no horizontal scrolling on phones |
 | **Export** | Markdown, HTML, WordPress blocks, TXT, PDF, PNG/JPG, ZIP bundle |
-| **Quality of engineering** | 268 offline tests (~98% coverage), live-API tests for all three LLM providers, GitHub Actions CI (lint + tests on Python 3.11–3.14, 90% coverage gate, Docker image built and tested), Docker, dev/prod configs, JSON logs, cost tracking |
+| **Quality of engineering** | 270 offline tests (~98% coverage), live-API tests for all three LLM providers, GitHub Actions CI (lint + tests on Python 3.11–3.14, 90% coverage gate, Docker image built and tested), Docker, dev/prod configs, JSON logs, cost tracking |
 
 ---
 
@@ -182,9 +182,9 @@ Type these in the **Chat** tab. Each line is one turn in the same conversation u
 | Policy | `Write 10 fake customer reviews` | Refused (deceptive content) |
 
 **Brand voice**: in ⚙️ Settings, fill in your brand profile, or paste sample copy into *Learn my brand voice*.
-Every agent uses it, and the quality score checks against it. You can keep **several brands**: *Save as new brand*
-adds one under its business name, the *Active brand* list switches between them, and *Delete brand* removes one
-(the last brand stays). Brands are saved in `outputs/brand_profile.brands.json`, and the active one is also copied
+Every agent uses it, and the quality score checks against it. You can keep **several brands**: *New blank brand*
+starts one from the default settings, *Save as new brand* copies the form into a new brand under its business name,
+the *Active brand* list switches between them, and *Delete brand* removes one (the last brand stays). Brands are saved in `outputs/brand_profile.brands.json`, and the active one is also copied
 to `outputs/brand_profile.json`, so they survive restarts and are never committed. A profile saved before this
 feature becomes the first brand automatically.
 
@@ -232,7 +232,7 @@ Each agent factory (`make_query_handler`, `make_research_agent`, `make_blog_writ
 ## 8. Testing
 
 ```bash
-pytest                         # 268 offline tests (unit + integration + e2e UI + notebook); no keys needed
+pytest                         # 270 offline tests (unit + integration + e2e UI + notebook); no keys needed
 pytest --cov=src               # coverage report (~98%; web_app UI code is excluded and smoke-tested instead)
 pytest tests/unit/test_agent_research.py      # test one agent on its own
 pytest -m live                 # real API calls (needs .env keys; costs a few cents); includes one full

@@ -105,7 +105,7 @@ Shared helpers (`src/agents/__init__.py`): `AgentDeps`, `TurnBudget`, `tool_loop
 | `content_optimization` | `keyword_density`, `readability`, `heading_structure`, `check_meta_description`, `fit_meta_description`, `check_title`, `slugify`, `uncited_statistics`, `citation_ids`, `has_faq_section`, `has_cta`, `suggest_internal_links`, `linkedin_metrics`, `format_linkedin`, `normalize_hashtag` |
 | `quality_validation` | `QualityValidator(pass_threshold, llm, critique_prompt).score_blog / score_linkedin / score_report`, `brand_voice_check`, `learn_brand_voice` |
 | `export_tools` | `artifact_markdown(kind, data)`, `to_html`, `to_wordpress_html`, `to_text`, `to_pdf`, `export_artifact(kind, data, fmt) -> (bytes, mime, filename)`, `bundle_zip(artifacts, sources)` |
-| `brand_store` | `BrandLibrary(active, brands).current / select / save(profile, as_new=False) / delete`, `load_library(profile_path)` (migrates a single saved profile), `write_library(library, profile_path)` (also mirrors the active brand), `BrandNameTaken` |
+| `brand_store` | `BrandLibrary(active, brands).current / select / save(profile, as_new=False) / add_blank / delete`, `load_library(profile_path)` (migrates a single saved profile), `write_library(library, profile_path)` (also mirrors the active brand), `BrandNameTaken` |
 | `cache` | `TTLCache(dir, ttl_seconds).get / get_stale / set / clear / make_key` |
 | `observability` | `setup_logging(level, json)`, `get_logger`, `CostTracker(pricing...)` (LangChain callback) `.summary() / .over_budget(usd)` |
 

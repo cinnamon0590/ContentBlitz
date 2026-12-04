@@ -7,6 +7,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from streamlit.testing.v1 import AppTest
 
 from src.core.workflow import ContentBlitz
+from src.workflow.state_management import BrandProfile
 from tests.conftest import default_roles
 
 APP = str(Path(__file__).resolve().parents[2] / "src" / "web_app" / "streamlit_app.py")
@@ -98,6 +99,21 @@ def test_several_brands_save_switch_and_delete(ui, tmp_path):
     picker = next(s for s in fresh.selectbox if s.label == "Active brand")
     assert picker.options == ["Crumb & Co"] and fresh.session_state["brand"]["name"] == "Crumb & Co"
     assert next(b for b in fresh.button if b.label == "Delete brand").disabled  # the last brand stays
+
+
+def test_new_blank_brand_uses_default_settings(ui):
+    at = ui(default_roles("general")).run()
+    next(t for t in at.text_input if t.label == "Business name").set_value("Real Royalty")
+    next(t for t in at.text_input if t.label == "Tone (adjectives)").set_value("regal")
+    next(b for b in at.button if b.label == "Save brand profile").click().run()
+    next(b for b in at.button if b.label == "New blank brand").click().run()
+    assert not at.exception
+    assert next(t for t in at.text_input if t.label == "Tone (adjectives)").value == BrandProfile().tone
+    next(t for t in at.text_input if t.label == "Business name").set_value("Crumb & Co")
+    next(b for b in at.button if b.label == "Save brand profile").click().run()
+    picker = next(s for s in at.selectbox if s.label == "Active brand")
+    assert picker.options == ["Real Royalty", "Crumb & Co"] and picker.value == "Crumb & Co"
+    assert at.session_state["brand_library"]["brands"]["Real Royalty"]["tone"] == "regal"
 
 
 def test_learn_brand_voice_confirms_after_the_rerun(ui):

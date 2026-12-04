@@ -103,3 +103,14 @@ def test_library_with_a_stale_active_name_picks_the_first(tmp_path):
     library_path(profile_path).write_text(
         BrandLibrary(active="Gone", brands={"A": BrandProfile(name="A")}).model_dump_json())
     assert load_library(profile_path).active == "A"
+
+
+def test_new_blank_brand_starts_from_defaults_with_a_free_name():
+    library = BrandLibrary()
+    library.save(BrandProfile(name="Real Royalty", tone="regal"))
+    assert library.add_blank() == "New brand"
+    assert library.current() == BrandProfile(name="New brand") and library.active == "New brand"
+    assert library.add_blank() == "New brand 2"
+    library.save(BrandProfile(name="Crumb & Co"))  # filling in the blank brand renames it in place
+    assert library.names == ["Real Royalty", "New brand", "Crumb & Co"]
+    assert library.brands["Real Royalty"].tone == "regal"

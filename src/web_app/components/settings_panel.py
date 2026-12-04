@@ -10,6 +10,7 @@ from src.web_app.components import (
     brand_library,
     delete_brand,
     get_app,
+    new_blank_brand,
     new_thread,
     save_brand,
     select_brand,
@@ -24,19 +25,25 @@ def _split(text: str) -> list[str]:
 
 
 def _brand_picker() -> None:
-    """Choose which saved brand every agent writes for, or delete one."""
+    """Choose which saved brand every agent writes for, start a blank one, or delete one."""
     library = brand_library()
-    if not library.brands:
-        return
-    pick, remove = st.columns([3, 1], vertical_alignment="bottom")
-    choice = pick.selectbox("Active brand", library.names, index=library.names.index(library.active),
-                            help="Saved brands. The one picked here is used for every new request.")
-    if choice != library.active:
-        select_brand(choice)
-        st.session_state.brand_notice = f"Now writing for {choice}"
+    if library.brands:
+        choice = st.selectbox("Active brand", library.names, index=library.names.index(library.active),
+                              help="Saved brands. The one picked here is used for every new request.")
+        if choice != library.active:
+            select_brand(choice)
+            st.session_state.brand_notice = f"Now writing for {choice}"
+            st.rerun()
+    blank, remove, _ = st.columns([1, 1, 1])
+    if blank.button("New blank brand", width="stretch",
+                    help="Starts a brand from the default settings. Fill in the form below and click "
+                         "Save brand profile; it takes the business name you enter."):
+        name = new_blank_brand()
+        st.session_state.brand_notice = f"Added “{name}” with default settings: fill it in and save"
         st.rerun()
-    if remove.button("Delete brand", disabled=len(library.brands) < 2,
-                     help="Removes the active brand. The last brand can't be deleted; use Reset instead."):
+    if library.brands and remove.button(
+            "Delete brand", width="stretch", disabled=len(library.brands) < 2,
+            help="Removes the active brand. The last brand can't be deleted; use Reset instead."):
         delete_brand(library.active)
         st.session_state.brand_notice = f"Deleted {library.active}"
         st.rerun()
@@ -83,8 +90,9 @@ def render_settings_panel() -> None:
             save_col, new_col = st.columns(2)
             save = save_col.form_submit_button("Save brand profile", type="primary")
             as_new = new_col.form_submit_button(
-                "Save as new brand", help="Adds these settings as another brand under the business name above "
-                                          "and keeps the current brand as it is.")
+                "Save as new brand", help="Copies these settings into another brand under the business name above "
+                                          "and keeps the current brand as it is. For a fresh start, use New blank "
+                                          "brand at the top.")
             if save or as_new:
                 profile = current.model_copy(update={
                     "name": name, "industry": industry, "location": location, "audience": audience, "tone": tone,
