@@ -37,7 +37,7 @@ API goes down.
 | **Research with citations** | Several strategic queries; SerpAPI → Tavily → Perplexity; numbered `[n]` citations to real URLs; every output carries a **Sources & Provenance** section |
 | **SEO blogs** | One H1, H2/H3 structure, 1–2% keyword density, 150–160 character meta description, slug, FAQ (People-also-ask), CTA, internal-link ideas, Flesch readability |
 | **LinkedIn posts** | 1300–1600 characters, hook → story → CTA, 8–12 hashtags, mobile line breaks, sources in a suggested first comment; **4 alternative hooks** (story, hot take, how-to hack, data point), scored, best one first, swappable in the Dashboard |
-| **Images** | Art-director prompt enhancement with brand palette; gpt-image-1 → gpt-image-1-mini → Gemini 2.5 Flash Image → branded placeholder; Pillow validation; PNG + metadata |
+| **Images** | Art-director prompt enhancement with brand palette; gpt-image-2.5-sunburst → gpt-image-2.5-flare → Gemini 2.5 Flash Image → branded placeholder; Pillow validation; PNG + metadata |
 | **Quality pipeline** | Deterministic scoring (SEO, structure, readability, citations, brand voice), with automatic revision loops and suggestions |
 | **Brand voice** | One brand profile across all formats, rule-based checks, and **learn-from-sample**: writing persona (storyteller, conversational, data-driven, educator, contrarian), emoji level and sentence length are measured and enforced |
 | **Trend radar** | "What should I post about?" → rising Google Trends searches for your niche with their growth, cited like any source, with one-click LinkedIn / blog drafts in the 🔎 Research tab |
@@ -92,7 +92,7 @@ Diagrams (Mermaid) are in [docs/architecture.md](docs/architecture.md). Design t
 | Orchestration | **LangGraph 1.x** | Explicit state machine, conditional edges, ToolNode loops, built-in checkpointers, Studio | CrewAI, AutoGen, Semantic Kernel |
 | LLM | **OpenAI gpt-4o / gpt-4o-mini** | Provided by the program; strong structured output; the cheap tier keeps routing and scoring inexpensive | gpt-4.1-mini (fallback 1), **Claude Sonnet / Haiku** (fallback 2), **Gemini Pro / Flash** (fallback 3); any of them can be primary via `LLM_PROVIDER` |
 | Research | **SerpAPI** (primary) | Real Google results plus related searches and People-also-ask for SEO | **Tavily** (fallback 1), **Perplexity Agent API** (fallback 2 and deep research) |
-| Images | **gpt-image-1** | Best quality and prompt adherence | gpt-image-1-mini → **Gemini 2.5 Flash Image** (Google; needs a billing-enabled project) → Pillow placeholder |
+| Images | **gpt-image-2.5-sunburst** | OpenAI's current detail-oriented image model, about $0.01 per image | gpt-image-2.5-flare (faster, same price) → **Gemini 2.5 Flash Image** (Google; needs a billing-enabled project) → Pillow placeholder |
 | Content optimization | **Custom rules + LLM prompts** | Deterministic, explainable, free | Jasper, Copy.ai, Writesonic |
 | UI | **Streamlit** | Fastest route to a multi-tab, data-rich interface | Gradio, React, Flask |
 | State / memory | **LangGraph InMemorySaver / SqliteSaver** | Zero-ops in dev, durable in prod | Postgres saver, Redis |
@@ -174,7 +174,7 @@ Type these in the **Chat** tab. Each line is one turn in the same conversation u
 | Trend radar | `What should I post about this month for my bakery?` | Research plus Google Trends (via SerpAPI): a trend report with a cited **Trend Radar** table and content ideas built on the fastest-rising searches. Follow up with `Write a LinkedIn post about the fastest-rising one` |
 | Hook options | (after a LinkedIn post) Content Dashboard → **Hook options** | Pick one of the scored alternative openings; the post is rewritten and re-scored |
 | Refine | `Make the LinkedIn post more casual and shorter` | Refine mode: the previous draft plus your instructions; no new research |
-| Image | `Make an image of a cozy coffee shop at sunrise for our autumn campaign` | Prompt enhancement, then gpt-image-1 (or a fallback); shown in Chat and in the Images tab |
+| Image | `Make an image of a cozy coffee shop at sunrise for our autumn campaign` | Prompt enhancement, then gpt-image-2.5-sunburst (or a fallback); shown in Chat and in the Images tab |
 | Campaign / series | `Create a full campaign (blog, LinkedIn, image) about our new vegan menu` | Research, then the blog, LinkedIn post and image written **at the same time** (the chat shows each one as it's ready), all on-brand and sharing the same sources |
 | Memory | `What was my last request?` | The general handler answers from thread memory (labeled as model knowledge) |
 | Ambiguous | `do the thing` | Clarifying question with examples |
@@ -275,7 +275,7 @@ Step-by-step instructions: [docs/deployment_guide.md](docs/deployment_guide.md).
 | Warning "LLM fallback: openai:gpt-4o failed, so … wrote this" | OpenAI errored (outage, quota or a bad key), and the next provider in `llm.provider_chain` wrote the draft. The output is still checked and scored the same way; the model that wrote it is in Sources & Provenance. Fix the OpenAI key or quota to return to the primary model |
 | `401 invalid x-api-key` although the Anthropic key starts with `sk-ant-` | The key was revoked or rotated. Create a new key in the Anthropic Console and paste it into `ANTHROPIC_API_KEY`; until then Claude is skipped in the fallback chain |
 | `serpapi: HTTP 401` / `Invalid API key` in warnings | The SerpAPI key is wrong or out of searches (the free plan has 250 a month). Tavily and Perplexity take over automatically |
-| Image warning "fallback used → gpt-image-1-mini" | gpt-image-1 needs a verified OpenAI organization. gpt-image-1-mini is the expected default otherwise |
+| Image warning "fallback used → gpt-image-2.5-flare" or "→ gemini-2.5-flash-image" | The OpenAI model before it errored; the warning lists the error. "The model … does not exist" means OpenAI retired it (as it did gpt-image-1 on 2026-10-23): put a current model at the top of `images.chain` in `config/services.yaml` |
 | Image shows "placeholder" | Every OpenAI image model failed (key, billing, or content policy). See `attempts` in the Images tab |
 | "scored 62/100 after 2 revision(s)" | The quality gate kept the best effort. Open the Content Dashboard for suggestions, edit, and re-score |
 | "Per-request budget reached" | Raise `guardrails.request_budget_usd` in the config, or request fewer formats at once |
@@ -301,7 +301,7 @@ Step-by-step instructions: [docs/deployment_guide.md](docs/deployment_guide.md).
 - **Visibility**: tokens, searches, images, cache hits and estimated USD are shown per request (sidebar and Settings),
   and logged as JSON in production. Prices are configured in `config/services.yaml`; verify them against current provider pricing.
 - **Free tiers first**: SerpAPI (free plan 250/month; the cost tracker uses the Starter plan's $0.025 a search, editable in `config/services.yaml`) is the primary provider and Tavily (1,000/month) the fallback. Perplexity is only used for deep research or as a last resort.
-- **Image cost**: `quality: medium` (~$0.063 gpt-image-1, ~$0.015 mini); put `gpt-image-1-mini` first in the chain for drafts. The placeholder costs nothing. Generate images only when you ask for them, or as part of a campaign.
+- **Image cost**: `quality: medium` (~$0.01 per image on either GPT Image 2.5 model); put `gpt-image-2.5-flare` first in the chain for faster drafts, or use `quality: low` for layout tests. The placeholder costs nothing. Generate images only when you ask for them, or as part of a campaign.
 
 ---
 

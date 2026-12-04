@@ -1,10 +1,13 @@
 """Image generation clients and the image fallback chain.
 
 Chain (``config/services.yaml``):
-``gpt-image-1 → gpt-image-1-mini → gemini-2.5-flash-image → placeholder``.
+``gpt-image-2.5-sunburst → gpt-image-2.5-flare → gemini-2.5-flash-image → placeholder``.
 
-* ``gpt-image-1`` needs a verified OpenAI organization. If the key isn't
-  verified, the call fails and the chain moves on to ``gpt-image-1-mini``.
+* ``gpt-image-2.5-sunburst`` is OpenAI's detail-oriented model (about 16 s for a medium
+  1536x1024 image); ``gpt-image-2.5-flare`` is its faster sibling (about 9 s) at the same
+  price, so an error or timeout on one still leaves an OpenAI image.
+* gpt-image-1 and gpt-image-1-mini were shut down by OpenAI on 2026-10-23, and
+  gpt-image-2 is deprecated, so none of them is in the chain.
 * ``gemini-2.5-flash-image`` (Google) is the cross-provider fallback: an OpenAI
   outage or billing problem no longer leaves only the placeholder. It needs a
   ``GOOGLE_API_KEY`` on a billing-enabled project (the free tier allows 0 images).

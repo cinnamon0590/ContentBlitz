@@ -36,11 +36,12 @@ research:
   request_timeout_s: 25
 
 images:
-  chain: [gpt-image-1, gpt-image-1-mini, gemini-2.5-flash-image, placeholder]   # DALL-E 2/3 are retired
+  # gpt-image-1/-mini were shut down by OpenAI on 2026-10-23, DALL-E 2/3 before that; gpt-image-2 is deprecated.
+  chain: [gpt-image-2.5-sunburst, gpt-image-2.5-flare, gemini-2.5-flash-image, placeholder]
   quality: medium                     # the API defaults to "high" (~4x the cost)
   sizes:
-    gpt-image-1: 1536x1024
-    gpt-image-1-mini: 1536x1024
+    gpt-image-2.5-sunburst: 1536x1024
+    gpt-image-2.5-flare: 1536x1024
     gemini-2.5-flash-image: 1536x1024   # sent as the closest aspect ratio (3:2); returns 1248x832
   min_dimension_px: 256
 
@@ -53,8 +54,8 @@ pricing:
   claude-haiku-5-5: [0.10, 0.50]
   # Models missing from this table are tracked as 'unpriced' (tokens only).
 image_pricing:          # USD per image (approx.)
-  gpt-image-1: 0.063            # medium, 1536x1024
-  gpt-image-1-mini: 0.015       # medium, 1536x1024
+  gpt-image-2.5-sunburst: 0.010  # medium, 1536x1024: ~343 output tokens at $30 / 1M (measured 2026-12-04)
+  gpt-image-2.5-flare: 0.010     # same token price and count; about twice as fast, slightly less detail
   gemini-2.5-flash-image: 0.039 # ~1290 output tokens at $30 / 1M
   placeholder: 0.0
 search_pricing:         # USD per call (approx.)

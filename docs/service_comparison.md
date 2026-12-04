@@ -52,18 +52,22 @@ tokens and estimated cost per request.
 
 ## 3. Image models
 
-| | **gpt-image-1** | **gpt-image-1-mini** | **Gemini 2.5 Flash Image** | Pillow placeholder |
+| | **gpt-image-2.5-sunburst** | **gpt-image-2.5-flare** | **Gemini 2.5 Flash Image** | Pillow placeholder |
 |---|---|---|---|---|
 | Provider | OpenAI | OpenAI | Google | Local (Pillow) |
-| Quality / prompt adherence | Highest | Good (draft quality) | High; follows "no text" reliably | Branded gradient card |
-| Requirements | **Verified OpenAI organization** | Standard key | `GOOGLE_API_KEY` on a **billing-enabled** project (free tier: 0 images) | None |
+| Quality / prompt adherence | Highest; finest detail | Very good; follows the prompt closely | High; follows "no text" reliably | Branded gradient card |
+| Requirements | OpenAI key | OpenAI key | `GOOGLE_API_KEY` on a **billing-enabled** project (free tier: 0 images) | None |
 | Sizes used | 1536×1024 | 1536×1024 | 3:2 aspect ratio → 1248×832 | 1536×1024 |
-| Approx. cost / image | ~$0.063 (`quality: medium`) | ~$0.015 (`quality: medium`) | ~$0.039 (~1290 output tokens) | $0 |
-| Role | Primary | Fallback 1 (default when the org is unverified) | Fallback 2: **cross-provider redundancy** | Final fallback (never fails) |
+| Latency (medium, measured) | 13.7–15.9 s | 8.5–9.4 s | ~6 s | instant |
+| Approx. cost / image | ~$0.010 (343 output tokens at $30 / 1M) | ~$0.010 (same) | ~$0.039 (~1290 output tokens) | $0 |
+| Role | Primary | Fallback 1 (same provider, faster) | Fallback 2: **cross-provider redundancy** | Final fallback (never fails) |
 
-DALL-E 2 and DALL-E 3 have been retired by OpenAI (the API returns "model does not exist"), so they were removed
-from the chain. Quality is pinned to `medium` in `config/services.yaml`: the API default is `high`, which costs
-about four times as much. Newer OpenAI models (`gpt-image-1.5`, `gpt-image-2`) can be put at the top of the chain.
+OpenAI shut down gpt-image-1 and gpt-image-1-mini on October 23, 2026 (DALL-E 2 and 3 before that); the API
+answers "model does not exist", and the chain moved on to Gemini until the models were replaced. `gpt-image-2` is
+still served but marked deprecated, takes about 24 s and uses 1,372 output tokens (~$0.041) for the same image, so it
+isn't in the chain. OpenAI's pricing page lists the same token rates for gpt-image-2, 2.5 and 2.6 (image output
+$30 / 1M, image input $8 / 1M, text input $5 / 1M). Quality is pinned to `medium` in `config/services.yaml`: the API
+default is `high`, which costs about four times as much.
 
 Gemini sits after both OpenAI models, so an OpenAI outage, key problem or billing issue still produces a real
 image. `ImageClients` routes `gemini-*` models to `GeminiImageClient` (REST, no SDK) and everything else to
@@ -81,7 +85,7 @@ The estimates assume typical prompt sizes. Measure your own with the usage panel
 | Research report | 2–4 searches (free tier), 1 synthesis + 1 report on the smart tier | Cache hits are free; skip `deep_research` |
 | SEO blog | Research + keyword lookup + 1 long smart generation (+ up to 2 revisions) | Lower `max_revisions`, raise or lower `pass_threshold`, reuse thread research |
 | LinkedIn post | Research (or reuse) + 1 smart generation | Write it as a follow-up to existing research |
-| Image | 1 image call + 1 fast prompt call | gpt-image-1-mini for drafts; placeholder for layout tests |
+| Image | 1 image call + 1 fast prompt call | gpt-image-2.5-flare or `quality: low` for drafts; placeholder for layout tests |
 | Campaign | All of the above, sharing one research pass | Already optimized: research once, then the formats are written in parallel (same cost, about half the wait) |
 
 ## 5. Measured benchmarks
@@ -113,17 +117,18 @@ cold latency is higher, about 0.9 s and 2.4 s on the first run):
 
 | Image model | latency (s) | size | cost (USD) |
 |---|---|---|---|
-| gpt-image-1 | 29.8–82.5 | 1536×1024 | 0.063 |
-| gpt-image-1-mini | 15.6 | 1536×1024 | 0.015 |
+| gpt-image-2.5-sunburst (Dec 2026) | 13.7–15.9 | 1536×1024 | 0.010 |
+| gpt-image-2.5-flare (Dec 2026) | 8.5–9.4 | 1536×1024 | 0.010 |
+| gpt-image-1 (Oct 2026, now shut down) | 29.8–82.5 | 1536×1024 | 0.063 |
 | gemini-2.5-flash-image | 5.8 | 1248×832 | 0.039 |
 
 ## 6. Recommendations
 
 | Situation | Recommended configuration |
 |---|---|
-| **Student / free tier** | OpenAI (program key) + SerpAPI free + Tavily free; images on gpt-image-1-mini; `request_budget_usd: 0.25` |
-| **Small business, quality-first** | gpt-4o smart tier, SerpAPI paid, Perplexity for deep research, gpt-image-1 (verified org), `pass_threshold: 75` |
-| **Lowest cost** | `smart: gpt-4o-mini`, Tavily only, gpt-image-1-mini first, `max_revisions: 0`, longer cache TTL |
+| **Student / free tier** | OpenAI (program key) + SerpAPI free + Tavily free; images on gpt-image-2.5-flare; `request_budget_usd: 0.25` |
+| **Small business, quality-first** | gpt-4o smart tier, SerpAPI paid, Perplexity for deep research, gpt-image-2.5-sunburst, `pass_threshold: 75` |
+| **Lowest cost** | `smart: gpt-4o-mini`, Tavily only, gpt-image-2.5-flare first at `quality: low`, `max_revisions: 0`, longer cache TTL |
 | **Provider outage resilience** | Keep at least two research keys configured; add a billing-enabled `GOOGLE_API_KEY` so images survive an OpenAI outage; leave the placeholder at the end of the image chain |
 | **Strong long-form voice** | Try `LLM_PROVIDER=anthropic` for the writers; compare drafts in the Content Dashboard |
 | **Privacy-sensitive** | Keep moderation on, and keep PII redaction (always on); consider self-hosted models via a custom `create_chat_model` branch |

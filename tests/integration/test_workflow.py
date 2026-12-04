@@ -62,7 +62,7 @@ def test_campaign_produces_all_formats(app_factory):
 def test_image_only(app_factory):
     app, _, _ = app_factory(default_roles("image", image_prompt="croissants on a counter", needs_research=False))
     result = app.run("Make an image of croissants", thread_id="t5")
-    assert result.outputs == ["image"] and result.artifacts["image"]["provider"] == "gpt-image-1"
+    assert result.outputs == ["image"] and result.artifacts["image"]["provider"] == "gpt-image-2.5-sunburst"
 
 
 def test_general_and_memory(app_factory):

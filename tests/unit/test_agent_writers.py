@@ -140,8 +140,8 @@ def test_image_generator_primary(make_deps):
     out = make_image_generator(deps)({"request": {"intent": "image", "topic": "bakery", "image_prompt": "croissants"},
                                       "pending_formats": ["image"]})
     asset = ImageAsset.model_validate(out["image"])
-    assert asset.provider == "gpt-image-1" and asset.enhanced_prompt.startswith("Warm bakery")
-    assert asset.provenance.image_model == "gpt-image-1"
+    assert asset.provider == "gpt-image-2.5-sunburst" and asset.enhanced_prompt.startswith("Warm bakery")
+    assert asset.provenance.image_model == "gpt-image-2.5-sunburst"
     assert out["pending_formats"] == [] and len(out["images"]) == 1
     assert __import__("pathlib").Path(asset.path).exists() and __import__("pathlib").Path(asset.metadata_path).exists()
 
@@ -149,17 +149,17 @@ def test_image_generator_primary(make_deps):
 def test_image_generator_fallback_chain_and_enhancer_failure(make_deps):
     roles = default_roles()
     roles["image_prompt_enhancer"] = "nope"
-    deps = make_deps(roles, image_fail={"gpt-image-1"})
+    deps = make_deps(roles, image_fail={"gpt-image-2.5-sunburst"})
     out = make_image_generator(deps)({"request": {"intent": "image", "topic": "bakery"},
                                       "blog": {"title": "Bakery Emails"}})
     asset = ImageAsset.model_validate(out["image"])
-    assert asset.provider == "gpt-image-1-mini" and len(asset.attempts) == 1
+    assert asset.provider == "gpt-image-2.5-flare" and len(asset.attempts) == 1
     assert any("fallback" in w.lower() for w in out["warnings"])
     assert any("Fallback attempt failed" in n for n in asset.provenance.notes)
 
 
 def test_image_generator_placeholder_and_moderation(make_deps):
-    deps = make_deps(image_fail={"gpt-image-1", "gpt-image-1-mini", "gemini-2.5-flash-image"})
+    deps = make_deps(image_fail={"gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gemini-2.5-flash-image"})
     out = make_image_generator(deps)({"request": {"intent": "image", "topic": "bakery"}})
     assert out["image"]["provider"] == "placeholder"
 
@@ -174,8 +174,8 @@ def test_image_generator_placeholder_and_moderation(make_deps):
 
 def test_image_chain_exhausted(make_deps):
     deps = make_deps()
-    deps.images.chain = ["gpt-image-1"]
-    deps.images.client.fail_models = {"gpt-image-1"}
+    deps.images.chain = ["gpt-image-2.5-sunburst"]
+    deps.images.client.fail_models = {"gpt-image-2.5-sunburst"}
     out = make_image_generator(deps)({"request": {"intent": "image", "topic": "x"}})
     assert "Image generation failed" in out["warnings"][0]
 

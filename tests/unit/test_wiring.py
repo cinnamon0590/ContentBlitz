@@ -7,7 +7,7 @@ def test_deps_from_config_wires_real_clients(config):
     deps = AgentDeps.from_config(config)
     assert [p.name for p in deps.search.providers] == ["serpapi", "tavily", "perplexity"]
     assert deps.search.available_providers == ["serpapi"]
-    assert deps.images.chain[0] == "gpt-image-1" and deps.validator.pass_threshold == 70
+    assert deps.images.chain[0] == "gpt-image-2.5-sunburst" and deps.validator.pass_threshold == 70
     assert deps.output_dir.exists()
 
 

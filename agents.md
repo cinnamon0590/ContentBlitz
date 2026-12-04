@@ -19,7 +19,7 @@ contributors and AI coding agents. For setup, see `README.md` / `README.txt`. Fo
 | Agents | Query Handler · Deep Research · SEO Blog Writer · LinkedIn Writer · Image Generator · Content Strategist |
 | LLM | OpenAI `gpt-4o` (writing) / `gpt-4o-mini` (routing, scoring); fallback `gpt-4.1-mini`, then **cross-provider fallback** OpenAI → Claude → Gemini (`llm.provider_chain`); Anthropic (`claude-sonnet-5-5` / `claude-haiku-5-5`) and Gemini (`gemini-pro-latest` / `gemini-3.8-flash`) switchable with `LLM_PROVIDER`; all three verified live end to end |
 | Research | SerpAPI → Tavily → Perplexity Agent API (fallback chain, 30-min cache, stale-cache outage fallback) |
-| Images | gpt-image-1 → gpt-image-1-mini → Gemini 2.5 Flash Image → Pillow branded placeholder |
+| Images | gpt-image-2.5-sunburst → gpt-image-2.5-flare → Gemini 2.5 Flash Image → Pillow branded placeholder |
 | Memory | `InMemorySaver` (dev) / `SqliteSaver` (prod) keyed by `thread_id` |
 | UI | Streamlit: Chat · Content Dashboard · Research · Images · Export · Settings |
 | Tests | 261 offline tests (unit / integration / e2e UI + notebook) at ~98% coverage, plus `pytest -m live`; GitHub Actions CI on every push (Python 3.11–3.14 + Docker image build) |
@@ -163,7 +163,7 @@ class AgentDeps:
     config: AppConfig          # YAML + env settings
     llm: LLMService            # tiered LLM access with fallbacks (smart / fast)
     search: SearchChain        # SerpAPI → Tavily → Perplexity, cached
-    images: ImageChain         # gpt-image-1 → gpt-image-1-mini → Gemini 2.5 Flash Image → placeholder
+    images: ImageChain         # gpt-image-2.5-sunburst → gpt-image-2.5-flare → Gemini 2.5 Flash Image → placeholder
     validator: QualityValidator
     tracker: CostTracker       # tokens / searches / images → USD
     moderator: ModerationClient | None
@@ -246,10 +246,10 @@ node({"user_input": "Write an SEO blog about email marketing for bakeries"})
 | | |
 |---|---|
 | **Purpose** | Marketing visuals with prompt optimization |
-| **Pipeline** | (1) Art-director **prompt enhancement**: subject, composition with negative space, lighting, lens, mood, brand palette and visual style, no text or logos, plus accessible alt text (`fast` model, `IMAGE_PROMPT`). A fixed `NO_TEXT_SUFFIX` is appended to every prompt sent to a provider, because image models letter signs and packaging unless told plainly not to. (2) **Moderation** of the enhanced prompt. (3) **Fallback chain** gpt-image-1 → gpt-image-1-mini → Gemini 2.5 Flash Image → Pillow branded placeholder. (4) **Pillow validation** (decodable, minimum 256 px), normalized to PNG. (5) Saved to `outputs/images/<timestamp>-<slug>.png` with a `.json` metadata file |
+| **Pipeline** | (1) Art-director **prompt enhancement**: subject, composition with negative space, lighting, lens, mood, brand palette and visual style, no text or logos, plus accessible alt text (`fast` model, `IMAGE_PROMPT`). A fixed `NO_TEXT_SUFFIX` is appended to every prompt sent to a provider, because image models letter signs and packaging unless told plainly not to. (2) **Moderation** of the enhanced prompt. (3) **Fallback chain** gpt-image-2.5-sunburst → gpt-image-2.5-flare → Gemini 2.5 Flash Image → Pillow branded placeholder. (4) **Pillow validation** (decodable, minimum 256 px), normalized to PNG. (5) Saved to `outputs/images/<timestamp>-<slug>.png` with a `.json` metadata file |
 | **Reads / writes** | Reads `request.image_prompt`, `brand`, and the current `blog`/`linkedin` when one exists (in a campaign it runs in parallel, so it works from the topic and brand). Writes `image`, `images` (gallery), `pending_formats` |
 | **Fallbacks** | If enhancement fails, a deterministic template prompt is used. Each provider failure is recorded in `attempts` and in provenance notes. The placeholder never fails |
-| **Note** | gpt-image-1 needs a verified OpenAI organization. Without one, gpt-image-1-mini becomes the default automatically. DALL-E 2/3 are retired by OpenAI. Quality is pinned to `medium` (the API default `high` costs ~4×) |
+| **Note** | OpenAI shut down gpt-image-1 and gpt-image-1-mini on 2026-10-23 (DALL-E 2/3 earlier), and gpt-image-2 is deprecated. GPT Image 2.5 comes as sunburst (more detail, ~14–16 s) and flare (~9 s) at the same price, ~$0.01 per medium 1536×1024 image. Quality is pinned to `medium` (the API default `high` costs ~4×) |
 | **Test in isolation** | `pytest tests/unit/test_agent_writers.py -k image` and `tests/unit/test_image_clients.py` |
 
 ### 4.6 Content Strategist (`src/agents/content_strategist.py`)

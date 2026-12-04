@@ -14,25 +14,25 @@ from src.integrations.image_clients import (
 from src.utils.observability import CostTracker
 from tests.conftest import FakeImageClient
 
-SIZES = {"gpt-image-1": "1536x1024", "gpt-image-1-mini": "1536x1024"}
-CHAIN = ["gpt-image-1", "gpt-image-1-mini", "placeholder"]
+SIZES = {"gpt-image-2.5-sunburst": "1536x1024", "gpt-image-2.5-flare": "1536x1024"}
+CHAIN = ["gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "placeholder"]
 
 
 def test_primary_success():
     tracker = CostTracker()
     result = ImageChain(FakeImageClient(), CHAIN, SIZES, tracker).generate("a cafe")
-    assert result.provider == "gpt-image-1" and result.attempts == []
-    assert tracker.images == {"gpt-image-1": 1}
+    assert result.provider == "gpt-image-2.5-sunburst" and result.attempts == []
+    assert tracker.images == {"gpt-image-2.5-sunburst": 1}
 
 
 def test_falls_back_to_mini():
-    client = FakeImageClient(fail_models={"gpt-image-1"})
+    client = FakeImageClient(fail_models={"gpt-image-2.5-sunburst"})
     result = ImageChain(client, CHAIN, SIZES).generate("x")
-    assert result.provider == "gpt-image-1-mini" and len(result.attempts) == 1
+    assert result.provider == "gpt-image-2.5-flare" and len(result.attempts) == 1
 
 
 def test_placeholder_when_everything_fails():
-    client = FakeImageClient(fail_models={"gpt-image-1", "gpt-image-1-mini"})
+    client = FakeImageClient(fail_models={"gpt-image-2.5-sunburst", "gpt-image-2.5-flare"})
     result = ImageChain(client, CHAIN, SIZES).generate("x", title="Coffee Trends 2026", brand="Bean Co")
     assert result.provider == "placeholder" and len(result.attempts) == 2
     assert Image.open(io.BytesIO(result.png_bytes)).format == "PNG"
@@ -40,7 +40,7 @@ def test_placeholder_when_everything_fails():
 
 def test_chain_without_placeholder_raises():
     with pytest.raises(ImageGenerationError):
-        ImageChain(FakeImageClient({"gpt-image-1"}), ["gpt-image-1"], SIZES).generate("x")
+        ImageChain(FakeImageClient({"gpt-image-2.5-sunburst"}), ["gpt-image-2.5-sunburst"], SIZES).generate("x")
 
 
 def test_validate_rejects_small_and_garbage():
@@ -86,13 +86,13 @@ class _SDK:
 def test_openai_image_client_params():
     sdk = _SDK()
     client = OpenAIImageClient("k", client=sdk)
-    assert client.generate("gpt-image-1", "p" * 40000, "1536x1024")
+    assert client.generate("gpt-image-2.5-sunburst", "p" * 40000, "1536x1024")
     kwargs = sdk.images.kwargs
     assert kwargs["quality"] == "medium" and len(kwargs["prompt"]) == 32000 and "response_format" not in kwargs
-    OpenAIImageClient("k", client=sdk, quality=None).generate("gpt-image-1-mini", "p", "1536x1024")
+    OpenAIImageClient("k", client=sdk, quality=None).generate("gpt-image-2.5-flare", "p", "1536x1024")
     assert "quality" not in sdk.images.kwargs
     with pytest.raises(ImageGenerationError):
-        OpenAIImageClient(None).generate("gpt-image-1", "p", "1536x1024")
+        OpenAIImageClient(None).generate("gpt-image-2.5-sunburst", "p", "1536x1024")
 
 
 # ---- Google Gemini (cross-provider fallback) -------------------------------------------
@@ -144,9 +144,9 @@ def test_aspect_ratio_mapping():
 def test_image_clients_route_by_model_and_chain_reaches_gemini():
     from src.integrations.image_clients import ImageClients
 
-    openai, google = FakeImageClient(fail_models={"gpt-image-1", "gpt-image-1-mini"}), FakeImageClient()
+    openai, google = FakeImageClient(fail_models={"gpt-image-2.5-sunburst", "gpt-image-2.5-flare"}), FakeImageClient()
     clients = ImageClients(openai, google)
-    chain = ["gpt-image-1", "gpt-image-1-mini", "gemini-2.5-flash-image", "placeholder"]
+    chain = ["gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gemini-2.5-flash-image", "placeholder"]
     result = ImageChain(clients, chain, {**SIZES, "gemini-2.5-flash-image": "1536x1024"}).generate("x")
     assert result.provider == "gemini-2.5-flash-image" and len(result.attempts) == 2
     assert google.calls == ["gemini-2.5-flash-image"] and "gemini-2.5-flash-image" not in openai.calls
