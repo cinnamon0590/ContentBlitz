@@ -70,6 +70,36 @@ def test_saved_brand_survives_a_restart(ui, tmp_path):
     assert next(t for t in fresh.text_input if t.label == "Business name").value == "Crumb & Co"
 
 
+def test_several_brands_save_switch_and_delete(ui, tmp_path):
+    at = ui(default_roles("general")).run()
+    next(t for t in at.text_input if t.label == "Business name").set_value("Real Royalty")
+    next(b for b in at.button if b.label == "Save brand profile").click().run()
+    next(t for t in at.text_input if t.label == "Business name").set_value("Crumb & Co")
+    next(t for t in at.text_input if t.label == "Tone (adjectives)").set_value("warm, cosy")
+    next(b for b in at.button if b.label == "Save as new brand").click().run()
+    assert not at.exception
+    picker = next(s for s in at.selectbox if s.label == "Active brand")
+    assert picker.options == ["Real Royalty", "Crumb & Co"] and picker.value == "Crumb & Co"
+    assert at.session_state["brand"]["tone"] == "warm, cosy"
+
+    # the same name again is refused, and the other brand is untouched
+    next(t for t in at.text_input if t.label == "Business name").set_value("Real Royalty")
+    next(b for b in at.button if b.label == "Save as new brand").click().run()
+    assert any("already exists" in e.value for e in at.error)
+
+    next(s for s in at.selectbox if s.label == "Active brand").select("Real Royalty").run()
+    assert at.session_state["brand"]["name"] == "Real Royalty"
+    assert next(t for t in at.text_input if t.label == "Tone (adjectives)").value != "warm, cosy"
+    assert '"name": "Real Royalty"' in (tmp_path / "brand_profile.json").read_text()  # active brand mirrored
+
+    fresh = ui(default_roles("general")).run()  # a reload keeps both brands and the active one
+    assert next(s for s in fresh.selectbox if s.label == "Active brand").value == "Real Royalty"
+    next(b for b in fresh.button if b.label == "Delete brand").click().run()
+    picker = next(s for s in fresh.selectbox if s.label == "Active brand")
+    assert picker.options == ["Crumb & Co"] and fresh.session_state["brand"]["name"] == "Crumb & Co"
+    assert next(b for b in fresh.button if b.label == "Delete brand").disabled  # the last brand stays
+
+
 def test_learn_brand_voice_confirms_after_the_rerun(ui):
     at = ui(default_roles("general")).run()
     sample = next(t for t in at.text_area if t.label.startswith("Paste 2–3 paragraphs"))

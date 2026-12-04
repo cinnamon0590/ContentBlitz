@@ -4,7 +4,16 @@ from __future__ import annotations
 
 import streamlit as st
 
-from src.web_app.components import brand, get_app, new_thread, save_brand
+from src.utils.brand_store import BrandNameTaken
+from src.web_app.components import (
+    brand,
+    brand_library,
+    delete_brand,
+    get_app,
+    new_thread,
+    save_brand,
+    select_brand,
+)
 from src.workflow.state_management import VOICE_ARCHETYPES, BrandProfile
 
 EMOJI_LABELS = {"none": "None", "light": "Light (0–3 per post)", "heavy": "Heavy (emoji bullets)"}
@@ -12,6 +21,25 @@ EMOJI_LABELS = {"none": "None", "light": "Light (0–3 per post)", "heavy": "Hea
 
 def _split(text: str) -> list[str]:
     return [p.strip() for p in text.split(",") if p.strip()]
+
+
+def _brand_picker() -> None:
+    """Choose which saved brand every agent writes for, or delete one."""
+    library = brand_library()
+    if not library.brands:
+        return
+    pick, remove = st.columns([3, 1], vertical_alignment="bottom")
+    choice = pick.selectbox("Active brand", library.names, index=library.names.index(library.active),
+                            help="Saved brands. The one picked here is used for every new request.")
+    if choice != library.active:
+        select_brand(choice)
+        st.session_state.brand_notice = f"Now writing for {choice}"
+        st.rerun()
+    if remove.button("Delete brand", disabled=len(library.brands) < 2,
+                     help="Removes the active brand. The last brand can't be deleted; use Reset instead."):
+        delete_brand(library.active)
+        st.session_state.brand_notice = f"Deleted {library.active}"
+        st.rerun()
 
 
 def render_settings_panel() -> None:
@@ -22,6 +50,9 @@ def render_settings_panel() -> None:
     with left:
         st.header("Brand voice")
         st.caption("Every agent uses this profile, and the quality score checks against it.")
+        if notice := st.session_state.pop("brand_notice", ""):  # shown after the rerun that applies it
+            st.toast(notice)
+        _brand_picker()
         with st.form("brand-form"):
             c1, c2 = st.columns(2)
             name = c1.text_input("Business name", current.name)
@@ -49,14 +80,26 @@ def render_settings_panel() -> None:
             colors = st.columns(3)
             palette = [colors[i].color_picker(f"Brand color {i + 1}", (current.color_palette + ["#FFFFFF"] * 3)[i])
                        for i in range(3)]
-            if st.form_submit_button("Save brand profile", type="primary"):
-                kept = save_brand(current.model_copy(update={
+            save_col, new_col = st.columns(2)
+            save = save_col.form_submit_button("Save brand profile", type="primary")
+            as_new = new_col.form_submit_button(
+                "Save as new brand", help="Adds these settings as another brand under the business name above "
+                                          "and keeps the current brand as it is.")
+            if save or as_new:
+                profile = current.model_copy(update={
                     "name": name, "industry": industry, "location": location, "audience": audience, "tone": tone,
                     "voice_archetype": archetype, "emoji_level": emoji, "avg_sentence_words": sentence,
                     "values": _split(values), "banned_words": _split(banned), "required_phrases": _split(required),
                     "cta": cta, "visual_style": style, "color_palette": palette,
-                }))
-                st.toast("Brand profile saved" if kept else "Brand profile saved for this session only (disk not writable)")
+                })
+                try:
+                    kept = save_brand(profile, as_new=as_new)
+                except BrandNameTaken as exc:
+                    st.error(str(exc))
+                else:
+                    what = f"New brand “{profile.name}” saved" if as_new else "Brand profile saved"
+                    st.session_state.brand_notice = what if kept else f"{what} for this session only (disk not writable)"
+                    st.rerun()
 
         learned_note = st.session_state.pop("voice_learned", "")  # shown after the rerun that applies it
         with st.expander("✨ Learn my brand voice from sample content", expanded=bool(learned_note)):
@@ -73,8 +116,8 @@ def render_settings_panel() -> None:
                     f"**{learned.voice_archetype or 'none'}** · ~{learned.avg_sentence_words:.0f} words per "
                     f"sentence · emojis: **{learned.emoji_level}**. The fields above now use it.")
                 st.rerun()
-        if st.button("Reset brand profile"):
-            save_brand(BrandProfile())
+        if st.button("Reset brand profile", help="Puts this brand's settings back to the defaults; keeps its name."):
+            save_brand(BrandProfile(name=current.name))
             st.rerun()
 
     with right:
