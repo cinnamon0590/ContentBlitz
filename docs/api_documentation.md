@@ -16,7 +16,7 @@ All public interfaces, grouped by layer. Types refer to `src/workflow/state_mana
 | Method | Returns | Description |
 |---|---|---|
 | `run(message, thread_id="default", brand=None)` | `TurnResult` | Process one turn. Never raises: errors come back in `TurnResult.error` |
-| `stream(message, thread_id, brand)` | iterator of `(node, update)` | Live progress. The last item is `("__result__", {"result": TurnResult})` |
+| `stream(message, thread_id, brand)` | iterator of `(node, update)` | Live progress, including the steps inside each parallel campaign lane. The last item is `("__result__", {"result": TurnResult})` |
 | `state(thread_id)` | `dict` | Current checkpointed `ContentState` values |
 | `history(thread_id)` | `list[(role, text)]` | User and assistant messages |
 | `update_artifact(thread_id, kind, data, quality=None)` | `None` | Persist dashboard edits, plus an optional new `QualityReport` |
@@ -44,13 +44,14 @@ Each factory returns a LangGraph node `node(state: ContentState) -> dict` (a par
 | `research_agent.make_research_tools(deps)` | `research_tools` | — | tools `web_search(query)`, `deep_research(question)` → JSON |
 | `blog_writer.make_blog_writer(deps, tools)` | `blog_writer` | `research`, `brand`, `request`, `blog`, `revision_feedback` | `blog`, `sources`, `quality_target` |
 | `blog_writer.make_blog_tools(deps)` | `blog_tools` | — | tool `keyword_research(seed)` → JSON |
-| `linkedin_writer.make_linkedin_writer(deps, tools)` | `linkedin_writer` | `research`, `brand`, `blog`, `linkedin` | `linkedin`, `sources`, `quality_target` |
+| `linkedin_writer.make_linkedin_writer(deps, tools)` | `linkedin_writer` | `research`, `brand`, `blog` (outside a campaign), `linkedin` | `linkedin`, `sources`, `quality_target` |
 | `linkedin_writer.make_linkedin_tools(deps)` | `linkedin_tools` | — | tool `trending_hashtags(topic)` → JSON |
-| `image_generator.make_image_generator(deps)` | `image_generator` | `request`, `brand`, `blog`, `linkedin` | `image`, `images`, `pending_formats` |
+| `image_generator.make_image_generator(deps)` | `image_generator` | `request`, `brand`, `blog`/`linkedin` (outside a campaign) | `image`, `images`, `pending_formats` |
 | `content_strategist.make_content_strategist(deps)` | `content_strategist` | `research`, `brand`, `sources` | `report`, `sources`, `quality_target` |
 
 Shared helpers (`src/agents/__init__.py`): `AgentDeps`, `TurnBudget`, `tool_loop_step`, `should_continue_tools`,
-`tool_results`, `scrub_body`, `format_sources`, `advance_pending`, `brand_of`, `request_of`, `topic_of`.
+`tool_results`, `scrub_body`, `format_sources`, `advance_pending`, `brand_of`, `request_of`, `topic_of`,
+`llm_fallback_notes` (provenance note when a fallback model answered).
 
 ### Tool JSON payloads
 - `web_search` / `deep_research` → `{"query", "provider", "from_cache", "stale", "answer", "results": [{"title","url","publisher","snippet","retrieved_at","provider"}], "errors"}`
@@ -82,7 +83,7 @@ Shared helpers (`src/agents/__init__.py`): `AgentDeps`, `TurnBudget`, `tool_loop
 
 | Class / function | Purpose |
 |---|---|
-| `openai_client.LLMService(config, tracker, chat_models=None, fallback_models=None)` | `.invoke(messages, tier)`, `.text(system, user, tier)`, `.structured(schema, system, user, tier)` → model or `None`, `.bind_tools(tools, tier)`, `.describe(tier)` |
+| `openai_client.LLMService(config, tracker, chat_models=None, fallback_models=None)` | `.invoke(messages, tier)`, `.text(system, user, tier)`, `.structured(schema, system, user, tier)` → model or `None`, `.bind_tools(tools, tier)`, all over `.chain(tier)` (list of `Candidate(label, model, method)`: active provider, its fallbacks, then the other providers in `llm.provider_chain`); `.describe(tier)` (configured primary), `.served_by(tier)` (model that answered last on this thread), `.fallback_note(tier)` |
 | `openai_client.create_chat_model(provider, model, temperature, config)` | Provider factory (openai / anthropic / gemini). Raises `ProviderUnavailableError` |
 | `openai_client.ModerationClient(api_key, enabled)` | `.check(text) -> (flagged, categories)`; fails open |
 | `serp_client.SerpAPIClient(api_key)` | `.search(q, num) -> (sources, answer)`, `.keyword_ideas(q)` |
@@ -117,6 +118,11 @@ Shared helpers (`src/agents/__init__.py`): `AgentDeps`, `TurnBudget`, `tool_loop
 | `make_checkpointer(config)` | `InMemorySaver` or `SqliteSaver` |
 | `make_studio_graph()` | Builds the platform graph (no checkpointer); `src/workflow/studio.py` calls it once at import and `langgraph.json` points at `studio.py:graph` |
 | `make_input_guardrail`, `make_quality_gate`, `make_finalize`, `render_response` | Control nodes |
+| `make_campaign_dispatch(deps)` | Sets one funnel stage for the campaign and applies the budget guard before fan-out |
+| `build_branch_graph(deps, blog_tools, linkedin_tools)` | Compiles the per-format lane subgraph (writer ⇄ tools ▶ quality gate ⇄ revise) |
+| `make_campaign_branch(deps, lane)` | Node that runs one lane and returns one `campaign_results` entry (`format`, `artifact`, `quality`, `warnings`, `outputs`, `sources`, `images`, `seconds`); a crash becomes a warning |
+| `make_campaign_join(deps)` | Merges lane results in request order |
 
 Routing functions (`src.core.router`): `route_input`, `route_initial`, `route_after_research`,
-`route_after_quality`, `route_next_pending`, `should_continue_tools`.
+`route_after_quality`, `route_next_pending`, `should_continue_tools`, plus `fan_out_campaign(state)` (one
+`Send("campaign_branch", ...)` per format) and `branch_input(state, fmt)` (a lane's isolated starting state).

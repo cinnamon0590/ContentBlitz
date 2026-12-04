@@ -18,7 +18,8 @@
 | **Two-step research: tool loop, then structured synthesis over numbered sources** | Let the agent write the report straight from tool output | Citation ids are assigned by code, not by the model. The model never sees URLs, so it can't invent or alter them |
 | **Deterministic quality scores; the LLM critique is advisory** | LLM-as-judge scores | Reproducible, explainable, free, and immune to self-grading drift. The LLM still adds qualitative suggestions |
 | **Revision loop capped at 2 and budget-aware** | Unlimited "until it passes" | Bounded latency and cost; the best effort plus suggestions is returned |
-| **Fallback chains as ordered lists in YAML** | Hard-coded try/except | Reordering providers is a config change. Each provider failure is recorded in warnings and provenance |
+| **Fallback chains as ordered lists in YAML** | Hard-coded try/except | Reordering providers is a config change. Each provider failure is recorded in warnings and provenance. Text uses the same pattern across providers (`llm.provider_chain`: OpenAI → Claude → Gemini), so one vendor's outage doesn't stop the writers |
+| **Campaign formats in parallel lanes (`Send` + per-format subgraph)** | Sequential queue (the original design); parallel nodes writing shared state through reducers | Each lane gets private revision/scratch state, so the existing writer and quality-gate nodes run unchanged inside it and only `campaign_results` needs a reducer. A campaign takes about as long as its slowest format (live: writing phase 50.2 s → 19.6 s). Trade-off: the LinkedIn post and image no longer read the finished blog; they share the research, brand and one funnel stage instead |
 | **Model tiering (smart vs fast)** | One model for everything | Routing, tool decisions, prompt enhancement and critique are the most frequent and least demanding calls |
 | **Regex-based injection and policy screen before the LLM** | LLM classifier | Zero cost and latency, deterministic, testable. Paired with the moderation API for broader coverage. Trade-off: patterns need maintenance; false negatives are mitigated by grounding rules and output checks |
 | **PII redaction before memory and LLM** | Redact only the LLM payload | Prevents PII from being stored in checkpoints or sent to providers |
@@ -38,8 +39,15 @@ caller ──▶ Chain.search()/generate()
             └─ explicit offline outcome ────────────▶ agent labels output "model knowledge only"
 ```
 
-- **LLM**: `LLMService.invoke` tries the primary model, then the fallback models. `structured()` tries native function
-  calling, then JSON-mode parsing, then returns `None` so the agent can use its deterministic fallback.
+- **LLM**: `LLMService.chain(tier)` lists every model to try: the active provider's tier model, its fallback
+  models, then the same tier on each other provider in `llm.provider_chain` (OpenAI → Claude → Gemini by default;
+  providers without a key are skipped, and each keeps its own settings such as Claude's `temperature: null`).
+  `invoke()` walks the chain. `structured()` tries each model's native method; an unparsable reply or an HTTP 400
+  gets JSON mode on the same model, while an outage moves straight to the next model, so a dead provider isn't
+  called twice. Only when every model fails does it return `None`, so the agent can use its deterministic
+  fallback. Tool loops get the same chain through `bind_tools(...).with_fallbacks(...)`. `served_by(tier)` (per
+  thread) records which model answered, so provenance names the real author and a fallback adds a note and a
+  warning. Verified live with an invalid OpenAI key: the text and structured calls were answered by Gemini.
 - **Images**: `ImageChain` handles each model's quirks (the gpt-image family returns base64; quality is pinned to
   `medium`; sizes are configured per model) and always ends with a Pillow placeholder.
 - **Moderation**: fails *open* with a logged warning, so a moderation outage never takes the product down.
@@ -67,9 +75,11 @@ caller ──▶ Chain.search()/generate()
   when scaling horizontally.
 - **Concurrency**: one `ContentBlitz` per Streamlit session isolates cost tracking. The graph itself is re-entrant per
   `thread_id`.
-- **Latency**: research searches are I/O-bound, and the agent typically issues 1–4 searches. A future
-  optimization is parallel fan-out with LangGraph's `Send` API, since queries are independent. Streaming node
-  updates keep the UI responsive.
+- **Latency**: campaign formats run in parallel lanes (`Send` fan-out to an isolated subgraph per format), so
+  a campaign takes about as long as its slowest format. Measured live on one request: 71.6 s → 39.5 s in total,
+  and 50.2 s → 19.6 s for the writing phase. `LLMService` and `CostTracker` are thread-safe, and the chat streams
+  each lane's steps (`subgraphs=True`). Research searches inside the tool loop could be fanned out the same way
+  in the future, since queries are independent.
 - **Cost guardrails**: `request_budget_usd`, revision cap, deep-research cap, cheap-tier routing, and caching.
 
 ## 6. Security and privacy
@@ -91,4 +101,6 @@ caller ──▶ Chain.search()/generate()
 - The trend radar depends on Google Trends having data. Long topics are retried with their shorter core
   (`trend_niches`, at most 3 SerpAPI calls); niche topics can still return nothing, and the report says so.
 - The SQLite checkpointer is single-host.
+- In a campaign the LinkedIn post and image are written alongside the blog, not after it, so they can't quote the blog's title; they share its research, sources and funnel stage instead.
+- A cross-provider fallback can change the voice slightly (a Claude or Gemini draft reads differently from gpt-4o). The quality gate scores it the same way, and provenance names the model.
 - Blog readability: gpt-4o writes at a Flesch reading ease of about 30–45 even when asked for 60+. Section expansion lengthens posts to 1,200+ words, but readability still often scores below the brand target; the score and its suggestion tell the user what to edit.

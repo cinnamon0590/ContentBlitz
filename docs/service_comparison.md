@@ -28,6 +28,7 @@ research and analysis in one step, so it's reserved for the single `deep_researc
 | | **OpenAI gpt-4o** (smart) | **OpenAI gpt-4o-mini** (fast) | Claude Sonnet / Haiku (optional) | Gemini Pro / Flash (optional) |
 |---|---|---|---|---|
 | Used for | Blog, LinkedIn, report writing; research synthesis | Routing, tool loops, prompt enhancement, critique, brand-voice learning | Drop-in via `LLM_PROVIDER=anthropic` | Drop-in via `LLM_PROVIDER=gemini` |
+| Role in the fallback chain | Primary (then gpt-4.1-mini) | Primary (then gpt-4.1-mini) | **Fallback 2**: answers when OpenAI fails (`llm.provider_chain`) | **Fallback 3**: answers when OpenAI and Claude fail |
 | List price (USD per 1M tokens, in/out) | ~2.50 / 10.00 | ~0.15 / 0.60 | Sonnet 5.5: 2.00 / 10.00 · Haiku 5.5: 0.10 / 0.50 | see Google pricing (not tracked) |
 | Strengths | Reliable structured output, strong long-form quality | Very cheap, fast, good at classification | Strong reasoning and long-form tone (FAQ notes Claude for complex content) | Large free tier for development |
 | Program availability | Provided | Provided | Bring your own key | Bring your own key |
@@ -81,7 +82,7 @@ The estimates assume typical prompt sizes. Measure your own with the usage panel
 | SEO blog | Research + keyword lookup + 1 long smart generation (+ up to 2 revisions) | Lower `max_revisions`, raise or lower `pass_threshold`, reuse thread research |
 | LinkedIn post | Research (or reuse) + 1 smart generation | Write it as a follow-up to existing research |
 | Image | 1 image call + 1 fast prompt call | gpt-image-1-mini for drafts; placeholder for layout tests |
-| Campaign | All of the above, sharing one research pass | Already optimized: research once, write three times |
+| Campaign | All of the above, sharing one research pass | Already optimized: research once, then the formats are written in parallel (same cost, about half the wait) |
 
 ## 5. Measured benchmarks
 

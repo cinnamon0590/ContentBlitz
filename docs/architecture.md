@@ -1,7 +1,9 @@
 # Architecture
 
-ContentBlitz is a single LangGraph `StateGraph` (14 nodes) built from six specialized agents, three
-tool nodes, and three control nodes (input guardrail, quality gate, finalize). The UI, the notebook
+ContentBlitz is a single LangGraph `StateGraph` (17 nodes) built from six specialized agents, three
+tool nodes, three control nodes (input guardrail, quality gate, finalize) and three campaign nodes
+(dispatch, lane, join). Each campaign lane is itself a small subgraph that runs one format, so a
+campaign's formats are written in parallel. The UI, the notebook
 and the tests all reach it through one facade, `ContentBlitz` (`src/core/workflow.py`).
 
 ## 1. Layered view
@@ -22,7 +24,7 @@ flowchart TB
         LW[LinkedIn Writer] --- IG[Image Generator] --- CS[Content Strategist]
     end
     subgraph SV["Services (src/integrations) — via AgentDeps"]
-        LLM[LLMService<br/>smart/fast tiers + fallbacks]
+        LLM[LLMService<br/>smart/fast tiers<br/>OpenAI → Claude → Gemini fallback chain]
         SC[SearchChain<br/>SerpAPI → Tavily → Perplexity + TTL cache]
         IC[ImageChain<br/>gpt-image-1 → gpt-image-1-mini → Gemini 2.5 Flash Image → placeholder]
         MOD[Moderation]
@@ -49,6 +51,7 @@ graph TD;
     query_handler -.-> image_generator;
     query_handler -.-> content_strategist;
     query_handler -.-> general;
+    query_handler -.->|campaign| campaign_dispatch;
     query_handler -.->|empty campaign| finalize;
     research_agent -.->|tools| research_tools;
     research_tools --> research_agent;
@@ -57,6 +60,7 @@ graph TD;
     post_research_router -.-> linkedin_writer;
     post_research_router -.-> image_generator;
     post_research_router -.-> content_strategist;
+    post_research_router -.->|campaign| campaign_dispatch;
     blog_writer -.->|tools| blog_tools;
     blog_tools --> blog_writer;
     blog_writer -.->|done| quality_gate;
@@ -67,13 +71,33 @@ graph TD;
     quality_gate -.->|revise| blog_writer;
     quality_gate -.->|revise| linkedin_writer;
     quality_gate -.->|revise| content_strategist;
-    quality_gate -.->|next campaign format| image_generator;
     quality_gate -.-> finalize;
-    image_generator -.->|next campaign format| blog_writer;
-    image_generator -.-> linkedin_writer;
-    image_generator -.-> finalize;
+    image_generator --> finalize;
+    campaign_dispatch ==>|one Send per format| campaign_branch;
+    campaign_branch --> campaign_join;
+    campaign_join --> finalize;
     general --> finalize;
     finalize --> __end__([end]);
+```
+
+Each `campaign_branch` runs this lane subgraph (`build_branch_graph`) for one format, with its own
+`agent_scratch`, revision counter and quality target. The lanes run at the same time:
+
+```mermaid
+graph TD;
+    lane_start([lane start]) -.->|blog| blog_writer;
+    lane_start -.->|linkedin| linkedin_writer;
+    lane_start -.->|image| image_generator;
+    blog_writer -.->|tools| blog_tools;
+    blog_tools --> blog_writer;
+    linkedin_writer -.->|tools| linkedin_tools;
+    linkedin_tools --> linkedin_writer;
+    blog_writer -.->|done| quality_gate;
+    linkedin_writer -.->|done| quality_gate;
+    quality_gate -.->|revise| blog_writer;
+    quality_gate -.->|revise| linkedin_writer;
+    quality_gate -.->|pass or max revisions| lane_end([lane end]);
+    image_generator --> lane_end;
 ```
 
 Regenerate the graph at any time:
@@ -119,6 +143,41 @@ sequenceDiagram
     FN->>FN: output moderation · response · usage
     FN-->>U: blog + score + Sources & Provenance (AIMessage saved to memory)
 ```
+
+## 3b. Parallel campaign sequence
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant PR as post_research_router
+    participant CD as campaign_dispatch
+    participant LB as blog lane
+    participant LL as LinkedIn lane
+    participant LI as image lane
+    participant CJ as campaign_join
+    participant FN as finalize
+    PR->>CD: pending_formats = [blog, linkedin, image]
+    CD->>CD: one funnel stage for all lanes · budget check
+    par one Send per format (LangGraph runs them together)
+        CD->>LB: research · brand · sources
+        LB->>LB: writer ⇄ keyword tool ▶ quality gate ⇄ revise
+    and
+        CD->>LL: research · brand · sources
+        LL->>LL: writer ⇄ hashtag tool ▶ quality gate ⇄ revise
+    and
+        CD->>LI: research · brand
+        LI->>LI: prompt enhancement ▶ image chain
+    end
+    LB-->>CJ: blog + score + warnings + citations used
+    LL-->>CJ: LinkedIn post + score + ...
+    LI-->>CJ: image + gallery entry
+    CJ->>CJ: merge in request order · merge_sources · a crashed lane becomes a warning
+    CJ->>FN: one response with every format
+```
+
+A campaign takes about as long as its slowest lane. Measured live on the same request, the writing phase
+after research went from 50.2 s (formats one after another) to 19.6 s (blog lane 18.5 s, LinkedIn 9.5 s,
+image 8.6 s), and the whole campaign from 71.6 s to 39.5 s.
 
 ## 4. Data and provenance flow
 

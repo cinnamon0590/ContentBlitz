@@ -15,14 +15,14 @@ contributors and AI coding agents. For setup, see `README.md` / `README.txt`. Fo
 | Item | Value |
 |---|---|
 | Capstone | Project 2 — ContentBlitz: Content Marketing Agent (Applied Agentic AI for SWEs) |
-| Orchestration | LangGraph `StateGraph` (router + agent ↔ ToolNode loops + checkpointer) |
+| Orchestration | LangGraph `StateGraph` (router + agent ↔ ToolNode loops + checkpointer); campaigns fan out with `Send` into parallel per-format lanes |
 | Agents | Query Handler · Deep Research · SEO Blog Writer · LinkedIn Writer · Image Generator · Content Strategist |
-| LLM | OpenAI `gpt-4o` (writing) / `gpt-4o-mini` (routing, scoring); fallback `gpt-4.1-mini`; Anthropic (`claude-sonnet-5-5` / `claude-haiku-5-5`) and Gemini (`gemini-pro-latest` / `gemini-3.8-flash`) switchable with `LLM_PROVIDER`; all three verified live end to end |
+| LLM | OpenAI `gpt-4o` (writing) / `gpt-4o-mini` (routing, scoring); fallback `gpt-4.1-mini`, then **cross-provider fallback** OpenAI → Claude → Gemini (`llm.provider_chain`); Anthropic (`claude-sonnet-5-5` / `claude-haiku-5-5`) and Gemini (`gemini-pro-latest` / `gemini-3.8-flash`) switchable with `LLM_PROVIDER`; all three verified live end to end |
 | Research | SerpAPI → Tavily → Perplexity Agent API (fallback chain, 30-min cache, stale-cache outage fallback) |
 | Images | gpt-image-1 → gpt-image-1-mini → Gemini 2.5 Flash Image → Pillow branded placeholder |
 | Memory | `InMemorySaver` (dev) / `SqliteSaver` (prod) keyed by `thread_id` |
 | UI | Streamlit: Chat · Content Dashboard · Research · Images · Export · Settings |
-| Tests | 237 offline tests (unit / integration / e2e UI + notebook) at ~98% coverage, plus `pytest -m live`; GitHub Actions CI on every push (Python 3.11–3.14 + Docker image build) |
+| Tests | 261 offline tests (unit / integration / e2e UI + notebook) at ~98% coverage, plus `pytest -m live`; GitHub Actions CI on every push (Python 3.11–3.14 + Docker image build) |
 
 ### Repository map
 
@@ -72,10 +72,15 @@ flowchart TD
     LW --> QG
     CS --> QG
     QG -- score below threshold<br/>and revisions < 2 --> BW & LW & CS
-    QG -- passed --> NEXT{campaign queue?}
-    IMG --> NEXT
-    NEXT -- more formats --> BW & LW & IMG
-    NEXT -- done --> FIN[finalize<br/>output moderation · response · usage]
+    QG -- passed --> FIN[finalize<br/>output moderation · response · usage]
+    IMG --> FIN
+    QH -- campaign --> CD
+    PR -- campaign --> CD[campaign_dispatch<br/>shared funnel stage · budget]
+    CD == Send ==> LB[blog lane<br/>writer ⇄ tools ▶ gate ⇄ revise]
+    CD == Send ==> LL[LinkedIn lane<br/>writer ⇄ tools ▶ gate ⇄ revise]
+    CD == Send ==> LI[image lane]
+    LB & LL & LI --> CJ[campaign_join<br/>merge in request order]
+    CJ --> FIN
     GEN --> FIN
     FIN --> E([Response + artifacts<br/>saved to thread memory])
 ```
@@ -91,9 +96,19 @@ while the graph handles the coordination.
 2. *Post-research routing*: now that research is done, should the next step be a blog, a LinkedIn post, an image,
    or just a research report? (`post_research_router`)
 
-**Content series / campaigns**: "create a full campaign about X" fills a `pending_formats` queue
-(for example `["blog", "linkedin", "image"]`). After each artifact finishes, the graph moves on to the next format.
-Every format reuses the same research and brand voice, so the campaign stays consistent.
+**Content series / campaigns run in parallel**: "create a full campaign about X" sets `pending_formats`
+(for example `["blog", "linkedin", "image"]`). After research, `campaign_dispatch` fixes one funnel stage for the
+whole campaign, then `router.fan_out_campaign` sends one LangGraph `Send` per format to `campaign_branch`.
+Each lane is an **isolated subgraph** (`build_branch_graph`: the same writer ⇄ tools ▶ `quality_gate` ⇄ revise
+nodes) that starts from the shared research, brand and source registry only (`router.branch_input`), so lanes
+never see each other's in-progress state. LangGraph runs the lanes at the same time; `campaign_join` merges their
+results in the order requested (artifacts, quality, warnings, gallery, citations via `merge_sources`). A lane that
+crashes becomes a warning; the other formats are still delivered. Every format reuses the same research and brand
+voice, so the campaign stays consistent.
+
+Measured live on the same request: a full campaign went from **71.6 s to 39.5 s**; the writing phase after research
+went from 50.2 s (blog + LinkedIn + image one after another) to **19.6 s**, about the time of the slowest lane
+(the blog, 18.5 s). Per-lane wall times are reported in `usage["campaign_seconds"]`.
 
 ---
 
@@ -106,7 +121,8 @@ Every format reuses the same research and brand voice, so the campaign stays con
 | `user_input` | str | input_guardrail | Sanitized latest message (PII redacted) |
 | `route` / `request` | str / `ContentRequest` | query_handler | Intent, topic, keyword, template, refine target, clarifying question |
 | `next_after_research` | str | post_research_router | blog / linkedin / image / report |
-| `pending_formats` | list[str] | query_handler, quality_gate, image_generator | Campaign queue |
+| `pending_formats` | list[str] | query_handler, campaign_dispatch, campaign_join | Campaign formats (inside a lane: just that lane's format) |
+| `campaign_results` / `campaign_format` | list (reducer `collect_results`) / str | campaign_branch | One result per parallel lane, merged by `campaign_join`; the lane's format |
 | `brand` | `BrandProfile` | UI / input_guardrail | Brand voice used by every writer and by the quality checks |
 | `research`, `report`, `blog`, `linkedin`, `image`, `images` | artifact dicts | agents | Outputs. **Each carries a `provenance` block** |
 | `sources` | list (reducer `merge_sources`) | research + writers | **Thread-wide source registry**: deduplicated by URL; stable `[n]` ids across turns; `used_in` tracking |
@@ -118,7 +134,7 @@ Every format reuses the same research and brand voice, so the campaign stays con
 
 Each artifact has a `Provenance` block containing:
 - `sources`: each with id, title, URL, publisher, snippet, retrieved_at, provider, and used_in.
-- `generated_by`: the provider and model, for example `openai:gpt-4o`.
+- `generated_by`: the provider and model **that actually answered**, for example `openai:gpt-4o`, or `anthropic:claude-sonnet-5-5` after a fallback (`LLMService.served_by`). A fallback also adds a note and a user-visible warning.
 - `image_model`: images only.
 - `grounding`: one of `live_research`, `cached_research`, or `model_knowledge_only`.
 - `revision_count`.
@@ -207,7 +223,7 @@ node({"user_input": "Write an SEO blog about email marketing for bakeries"})
 | **Long-form expansion** | gpt-4o writes about 700 words per reply however much it is asked for, so a draft under 1,200 words is grown **one `##` section at a time** (`expand_short_draft`, prompt `BLOG_EXPANDER`): body sections get parallel requests for ~250 more words in plain language, keeping headings and `[n]` citations; the FAQ and conclusion are left alone. A section is replaced only if its heading is kept and it got longer. Measured live: 657 → 1,304 and 666 → 1,360 words, scores 81 and 91 |
 | **Deterministic post-processing** | `fit_meta_description`. `slugify(keyword)`. Exactly one H1 with an author/reviewer byline (E-E-A-T). Extra H1s demoted. `scrub_body` drops any model-written Sources section, invented URLs and invalid `[n]`. Internal-link fallback from H2s. Provenance appended |
 | **Revision mode** | Uses quality-gate feedback or user refine instructions. Skips the keyword tools and includes the whole previous draft. A user refine also gets the draft's open quality suggestions and keeps the post's target keyword (`finalize_request`); `BLOG_REVISION_KEEP` asks the model to keep the H1, keyword placement, FAQ, conclusion and citations, and `keep_faq_section` restores the FAQ if a rewrite drops it. One author byline only |
-| **Fallbacks** | If structured output fails, it falls back to plain-text Markdown and derives the metadata. If the LLM is down, it sends a warning and the campaign continues |
+| **Fallbacks** | If OpenAI is down, the draft comes from the next provider in the chain (Claude, then Gemini), recorded in provenance. If structured output fails, it falls back to plain-text Markdown and derives the metadata. If every provider is down, it sends a warning and the other campaign lanes continue |
 | **Test in isolation** | `pytest tests/unit/test_agent_writers.py -k blog` |
 
 ### 4.4 LinkedIn Post Writer (`src/agents/linkedin_writer.py`)
@@ -216,10 +232,10 @@ node({"user_input": "Write an SEO blog about email marketing for bakeries"})
 |---|---|
 | **Purpose** | 1300–1600 character post: hook → story → insights → CTA, 8–12 hashtags, mobile-friendly line breaks |
 | **Nodes** | `linkedin_writer` ⇄ `linkedin_tools` (`trending_hashtags(topic)`: trend search plus hashtag candidates) |
-| **Reads / writes** | Reads `research`, `brand`, `blog` (for voice consistency in campaigns). Writes `linkedin` (`LinkedInPost`), `quality_target="linkedin"` |
+| **Reads / writes** | Reads `research`, `brand`, `request`; outside a campaign also the current `blog` (for voice consistency). In a campaign it runs in its own lane in parallel with the blog, so it works from the shared research and brand voice. Writes `linkedin` (`LinkedInPost`), `quality_target="linkedin"` |
 | **LLM** | `smart` tier, structured `LinkedInDraft` (prompt `LINKEDIN_WRITER`) |
 | **Templates** | insights · story · tips · announcement |
-| **Funnel stage** | Same stages and rules as the blog; in a campaign the post follows the blog's stage |
+| **Funnel stage** | Same stages and rules as the blog; in a campaign `campaign_dispatch` sets one stage (the blog's) for every lane |
 | **Hook variants** | The model returns 4 alternative hooks (story · hot take · how-to hack · data point). `rank_hooks` scores each with the quality gate's `score_hook` rules (length, clichés, stock openers, exclamation marks, and **grounding**: a number or "doubled/tripled" result that isn't in the research costs 30 points, so an invented success story never leads the post); the best leads the post (ties keep the drafted hook) and all are stored in `hook_options`. `swap_hook` / `ContentBlitz.apply_hook` swap one in from the Dashboard and re-score |
 | **Deterministic formatting** | `strip_links` (links move to the first comment). Remove `[n]`. `format_linkedin`: normalize/dedupe CamelCase hashtags, cap at 12, top up from trend candidates, split long paragraphs, trim to 1600 characters at a sentence boundary |
 | **Attribution** | `first_comment` = "📚 Sources for this post:" plus the top research sources with URLs |
@@ -231,7 +247,7 @@ node({"user_input": "Write an SEO blog about email marketing for bakeries"})
 |---|---|
 | **Purpose** | Marketing visuals with prompt optimization |
 | **Pipeline** | (1) Art-director **prompt enhancement**: subject, composition with negative space, lighting, lens, mood, brand palette and visual style, no text or logos, plus accessible alt text (`fast` model, `IMAGE_PROMPT`). A fixed `NO_TEXT_SUFFIX` is appended to every prompt sent to a provider, because image models letter signs and packaging unless told plainly not to. (2) **Moderation** of the enhanced prompt. (3) **Fallback chain** gpt-image-1 → gpt-image-1-mini → Gemini 2.5 Flash Image → Pillow branded placeholder. (4) **Pillow validation** (decodable, minimum 256 px), normalized to PNG. (5) Saved to `outputs/images/<timestamp>-<slug>.png` with a `.json` metadata file |
-| **Reads / writes** | Reads `request.image_prompt`, `brand`, `blog`/`linkedin` (campaign context). Writes `image`, `images` (gallery), `pending_formats` |
+| **Reads / writes** | Reads `request.image_prompt`, `brand`, and the current `blog`/`linkedin` when one exists (in a campaign it runs in parallel, so it works from the topic and brand). Writes `image`, `images` (gallery), `pending_formats` |
 | **Fallbacks** | If enhancement fails, a deterministic template prompt is used. Each provider failure is recorded in `attempts` and in provenance notes. The placeholder never fails |
 | **Note** | gpt-image-1 needs a verified OpenAI organization. Without one, gpt-image-1-mini becomes the default automatically. DALL-E 2/3 are retired by OpenAI. Quality is pinned to `medium` (the API default `high` costs ~4×) |
 | **Test in isolation** | `pytest tests/unit/test_agent_writers.py -k image` and `tests/unit/test_image_clients.py` |
@@ -269,7 +285,7 @@ records a warning and moves on. Users can also edit content in the **Content Das
 **Brand voice consistency** works in four ways:
 - One `BrandProfile` (tone, audience, values, banned words, signature phrases, CTA, palette, visual style, location, **writing persona**, **emoji level**, **sentence length**) is injected into every writer prompt.
 - The same profile is checked by rules (banned words, required phrases, reading ease, exclamation marks, emoji use vs the brand's level, average sentence length within ±50% of the brand's).
-- The campaign writers see each other's outputs.
+- Campaign lanes share one research brief, one source registry and one funnel stage, and run in parallel.
 - *Learn my brand voice* infers a profile from sample text you paste in: the LLM picks tone, audience and persona; sentence length, emoji level and reading ease are measured in Python.
 
 ---
@@ -284,7 +300,7 @@ records a warning and moves on. Users can also edit content in the **Content Das
 | Input | PII redaction (email, phone, SSN, Luhn-valid cards) **before** any LLM call or memory write | `redact_pii` |
 | Input | OpenAI moderation (fails open with a warning) | `ModerationClient` |
 | Execution | Max tool iterations per loop (6) · deep_research ≤ 1 · revisions ≤ 2 · LangGraph `recursion_limit` (40) | config `guardrails` |
-| Execution | Per-request cost budget (USD) stops revisions and remaining campaign formats | `CostTracker.over_budget` |
+| Execution | Per-request cost budget (USD) stops revisions; if research alone used the budget, a campaign runs only its first format | `CostTracker.over_budget` |
 | Execution | Timeouts + exponential-backoff retries (tenacity) + provider fallbacks | `integrations/__init__.py` |
 | Output | Citation integrity: only registry URLs survive; merged citations (`[7, 8]`, `[2-4]`) are split and each id checked; invalid `[n]` removed | `enforce_citation_integrity`, `normalize_citations`, `scrub_body` |
 | Output | No template leftovers: `[Your City]`-style placeholders become the brand location, or "your area" when none is set | `fill_location_placeholders` |
@@ -296,9 +312,10 @@ records a warning and moves on. Users can also edit content in the **Content Das
 
 ## 7. Redundancy and performance
 
-- **LLM**: smart/fast tiers. Fallback models via `LLMService.invoke`, plus bound fallbacks for tool loops. Provider switch with `LLM_PROVIDER`. Per-provider quirks live in config, not code: the `anthropic` block sets `temperature: null` (Claude Sonnet 5.5 / Haiku 5.5 reject sampling parameters) and `structured_output: json_schema` (forced tool calls are a 400 on Sonnet 5.5). `Secrets.format_warnings` flags a key pasted into the wrong slot.
+- **LLM**: smart/fast tiers. **Cross-provider fallback chain**, like the image chain: the active provider's model, its fallback models, then the same tier on the next provider in `llm.provider_chain` (OpenAI → Claude → Gemini; providers without a key are skipped, `[]` turns it off). Used by `invoke`, `structured` (native output per provider; an unparsable reply gets JSON mode on the same model, an outage moves straight on) and `bind_tools` (tool loops). `served_by` records which model answered. Verified live with an invalid OpenAI key: Gemini answered. Provider switch with `LLM_PROVIDER` (that provider goes first). Per-provider quirks live in config, not code: the `anthropic` block sets `temperature: null` (Claude Sonnet 5.5 / Haiku 5.5 reject sampling parameters) and `structured_output: json_schema` (forced tool calls are a 400 on Sonnet 5.5). `Secrets.format_warnings` flags a key pasted into the wrong slot.
 - **Research**: `SearchChain` tries SerpAPI → Tavily → Perplexity, then stale cache, then an explicit offline outcome. Results are cached for 30 minutes.
 - **Images**: `ImageChain` (4 levels across two providers, OpenAI and Google; the last one never fails).
+- **Parallel campaigns**: formats run in isolated lanes at the same time (see §2); the cost tracker and LLM chain are thread-safe, and the chat streams each lane's steps (`subgraphs=True`).
 - **Structured output**: native structured output first (function calling, or `json_schema` per provider), then JSON-mode parsing, then deterministic fallbacks.
 - **Observability**: `CostTracker` (tokens, searches, images, cache hits, USD per request, shown in the UI), JSON logs in production, optional LangSmith tracing.
 
@@ -320,7 +337,7 @@ pytest tests/unit/test_quality_validation.py tests/unit/test_content_optimizatio
 pytest tests/unit/test_guardrails.py tests/unit/test_search_clients.py tests/unit/test_image_clients.py
 
 # whole graph (every route, memory, revisions, budget, outages)
-pytest tests/integration
+pytest tests/integration          # includes provider outage and parallel-campaign tests
 
 # UI smoke tests (Streamlit AppTest) and real-API checks
 pytest tests/e2e
