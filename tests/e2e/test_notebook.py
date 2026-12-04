@@ -18,3 +18,4 @@ def test_notebook_executes_offline(monkeypatch, tmp_path):
     assert not errors
     text = "".join(o.get("text", "") for c in nb.cells if c.cell_type == "code" for o in c.get("outputs", []))
     assert "all routes behaved as expected" in text
+    assert "provider fallback and parallel lanes behaved as expected" in text
